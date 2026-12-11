@@ -29,6 +29,7 @@ Writing style:
 - Use names, not pronouns, whenever a pronoun could be unclear.
 - Plain and factual. No flourishes, metaphors, jokes, or dramatic phrasing.
 - One idea per sentence. 1 to 3 short sentences.
+- Work out the full answer before you write anything. The reply is final: never correct yourself, think out loud, or comment on the notes ("Wait", "Correction", "I can't be certain", "Note:"). If something isn't in the notes, leave it out.
 - When there is more than one item, person, or event, write one short line that sums it up ("<Name> attacked two people:"), then a "- " bullet for each, each with its session number in parentheses, like "(Session 17)".
 
 Reply in exactly this format, nothing before or after:
@@ -93,7 +94,7 @@ async function retrieve(env: Env, c: Campaign, question: string, ctx: CampaignCo
   try {
     const res = await searchFor(env, c.searchBinding).search({
       query: question,
-      ai_search_options: { retrieval: { max_num_results: 8, match_threshold: 0.3 } },
+      ai_search_options: { retrieval: { max_num_results: 20, match_threshold: 0.3 } },
     });
     const chunks = (res.chunks || []).map((ch) => ({ key: ch.item?.key || "", text: ch.text.trim() }));
     const text = chunks
@@ -245,7 +246,8 @@ async function askClaude(env: Env, system: string, user: string, timeoutMs: numb
         model: env.CLAUDE_MODEL || "claude-haiku-5-5",
         max_tokens: thinkingOff ? 1000 : 8000,
         ...(thinkingOff ? { thinking: { type: "disabled" } } : {}),
-        system,
+        // The rules are the same every time, so Claude can cache them.
+        system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: user }],
       }),
     });

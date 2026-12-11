@@ -56,7 +56,10 @@ export async function editOriginal(applicationId: string, token: string, message
 }
 
 // Edits never notify anyone, so the finished answer goes out as a new message that
-// @mentions the asker (a real ping), and the "thinking..." placeholder is removed.
+// @mentions the asker (a real ping), and the "Checking the journal..." placeholder is
+// removed. The placeholder must be a normal message, not a deferred "thinking" one:
+// after a deferred reply, Discord turns the first follow-up into an edit of the
+// placeholder, and deleting the placeholder would then delete the answer too.
 // If the new message can't be sent, the placeholder is edited instead.
 export async function postAnswerWithPing(
   applicationId: string,

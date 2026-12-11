@@ -118,7 +118,7 @@ test("/ask in an unlinked channel tells you the channel ID privately", async () 
   assert.match(body.data.content, /999/);
 });
 
-test("/ask in a linked channel defers, then posts the answer with a ping", async () => {
+test("/ask in a linked channel posts a placeholder, then the answer with a ping", async () => {
   c.channelIds.push("123");
   try {
     const { env } = makeEnv(async () => ({ response: "TITLE: Davian's delivery log\nOn the desk in Davian's room.\nSOURCES: Session 20: Just a Druid" }));
@@ -153,7 +153,9 @@ test("/ask in a linked channel defers, then posts the answer with a ping", async
       { ...env, DISCORD_PUBLIC_KEY: pub, DISCORD_APPLICATION_ID: "app", NOTION_TOKEN: "n", LOG_DATA_SOURCE: "log-ds" },
       ctx,
     );
-    assert.deepEqual(await res.json(), { type: 5 });
+    const first: any = await res.json();
+    assert.equal(first.type, 4);
+    assert.equal(first.data.content, "*Checking the journal…*");
     await Promise.all(pending);
     const card = edited.embeds[0];
     assert.equal(card.author.name, "June asked");

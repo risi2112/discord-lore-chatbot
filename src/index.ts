@@ -83,7 +83,7 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
     const userId: string | undefined = interaction.member?.user?.id ?? interaction.user?.id;
     const user = interaction.member?.nick || interaction.member?.user?.global_name || interaction.member?.user?.username || "Someone";
 
-    // Discord needs a reply within 3 seconds: say "thinking" now, answer after.
+    // Discord needs a reply within 3 seconds: post a placeholder now, answer after.
     ctx.waitUntil(
       (async () => {
         // "June asked", then the question in italics, then the answer and its sources.
@@ -131,7 +131,8 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
         }
       })(),
     );
-    return json({ type: ResponseType.DEFERRED_MESSAGE });
+    // A normal (not deferred) placeholder, so the answer can arrive as a separate message that pings.
+    return json({ type: ResponseType.MESSAGE, data: { content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
   }
 
   return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, content: "Unknown command." } });
