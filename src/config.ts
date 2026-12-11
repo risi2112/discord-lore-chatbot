@@ -58,7 +58,9 @@ export const CAMPAIGNS: Campaign[] = [
   {
     id: "awa",
     name: "Tomb of Annihilation (After Work Adventures)",
-    channelIds: [],
+    channelIds: [
+      "1581029869842735157", // #awa-ask-the-journal (private, for testing)
+    ],
     searchBinding: "SEARCH_AWA",
     journalsDataSource: "1fe47c77-cb6b-819e-9e7f-000b368c31a5", // ToA Journals (no player wiki yet)
     logName: "ToA",
