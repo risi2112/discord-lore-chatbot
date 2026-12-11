@@ -6,32 +6,34 @@
 
 import type { Campaign } from "./config";
 import { searchFor, type Env } from "./env";
-import { Budget, OutOfBudget, pageText, queryAll, type Heading, type Row } from "./notion";
+import { Budget, OutOfBudget, pageText, queryAll, type Row, type TextBlock } from "./notion";
 
 type Kind = "journal" | "wiki";
+
+// Bump when the way pages are indexed changes; older pages get re-read once.
+const INDEX_VERSION = 2;
 
 interface PageState {
   edited: string;
   itemId?: string;
-  headings?: Heading[]; // section headings, for linking cards to the right spot
+  v?: number; // INDEX_VERSION the page was indexed with
 }
+
+// Each page's paragraphs and their block ids live under this key, so a card can
+// link to the exact paragraph its answer came from.
+export const blocksKey = (pageId: string) => `blocks:${pageId.replace(/-/g, "")}`;
 
 interface SyncState {
   pages: Record<string, PageState>;
   total?: number; // pages in Notion at the last sync
 }
 
-export interface CampaignStatus {
-  progress: { loaded: number; total: number } | null; // for the "still loading" note
-  headings: Record<string, Heading[]>; // page id (no dashes) -> its section headings
-}
-
-export async function loadStatus(env: Env, c: Campaign): Promise<CampaignStatus> {
+// How much of the campaign is loaded, for the "still loading" note on cards.
+export async function loadProgress(env: Env, c: Campaign): Promise<{ loaded: number; total: number } | null> {
   const state = await env.LORE.get<SyncState>(`state:${c.id}`, "json");
-  const headings: Record<string, Heading[]> = {};
-  for (const [id, ps] of Object.entries(state?.pages || {})) if (ps.headings) headings[id.replace(/-/g, "")] = ps.headings;
-  const progress = state?.total ? { loaded: Object.keys(state.pages).length, total: state.total } : null;
-  return { progress, headings };
+  if (!state?.total) return null;
+  const loaded = Object.values(state.pages).filter((p) => p.v === INDEX_VERSION).length;
+  return { loaded, total: state.total };
 }
 
 // Small always-included context: who/what exists and which session is which.
@@ -118,24 +120,25 @@ export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: nu
   for (const [id, ps] of Object.entries(state.pages)) {
     if (live.has(id)) continue;
     if (ps.itemId) await search.items.delete(ps.itemId).catch(() => {});
+    await env.LORE.delete(blocksKey(id)).catch(() => {});
     delete state.pages[id];
     removed++;
     dirty = true;
   }
 
   // New or edited pages, journals first.
-  // New, edited, or indexed before section links existed.
+  // New, edited, or indexed by an older version of the bot.
   const todo = entries.filter((e) => {
     const ps = state.pages[e.row.id];
-    return ps?.edited !== e.row.edited || ps.headings === undefined;
+    return ps?.edited !== e.row.edited || ps.v !== INDEX_VERSION;
   });
   let indexed = 0;
   let note: string | undefined;
   try {
     for (const e of todo) {
       if (indexed >= limit) break;
-      const headings: Heading[] = [];
-      const body = await pageText(env.NOTION_TOKEN, budget, e.row.id, 0, headings);
+      const blocks: TextBlock[] = [];
+      const body = await pageText(env.NOTION_TOKEN, budget, e.row.id, 0, blocks);
       const prev = state.pages[e.row.id];
       if (prev?.itemId) await search.items.delete(prev.itemId).catch(() => {});
       let itemId: string | undefined;
@@ -143,7 +146,8 @@ export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: nu
         const res = await search.items.upload(itemKey(e.kind, e.row.id), documentText(e.kind, e.row, body));
         itemId = res.id;
       }
-      state.pages[e.row.id] = { edited: e.row.edited, itemId, headings };
+      await env.LORE.put(blocksKey(e.row.id), JSON.stringify(blocks));
+      state.pages[e.row.id] = { edited: e.row.edited, itemId, v: INDEX_VERSION };
       indexed++;
       dirty = true;
     }

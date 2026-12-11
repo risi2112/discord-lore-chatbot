@@ -136,14 +136,14 @@ export function blockToLine(b: any): string | null {
   }
 }
 
-export interface Heading {
-  text: string;
-  id: string; // block id, used to link straight to this section
+export interface TextBlock {
+  id: string; // block id without dashes, used to link straight to this paragraph
+  text: string; // the block's text (trimmed to 240 characters)
 }
 
 // Plain text of a page's body, following nested blocks a few levels deep.
-// Section headings are also collected into `headings` when it's given.
-export async function pageText(token: string, budget: Budget, pageId: string, depth = 0, headings?: Heading[]): Promise<string> {
+// Each text block's id is also collected into `blocks` when it's given.
+export async function pageText(token: string, budget: Budget, pageId: string, depth = 0, blocks?: TextBlock[]): Promise<string> {
   const lines: string[] = [];
   let cursor: string | undefined;
   do {
@@ -153,12 +153,12 @@ export async function pageText(token: string, budget: Budget, pageId: string, de
     for (const b of res.results || []) {
       const line = blockToLine(b);
       if (line !== null) lines.push(line);
-      if (headings && /^heading_[123]$/.test(b.type)) {
+      if (blocks && line !== null) {
         const text = richText(b[b.type]?.rich_text).trim();
-        if (text) headings.push({ text, id: String(b.id).replace(/-/g, "") });
+        if (text) blocks.push({ id: String(b.id).replace(/-/g, ""), text: text.slice(0, 240) });
       }
       if (b.has_children && depth < 2 && CONTAINERS.has(b.type)) {
-        const inner = await pageText(token, budget, b.id, depth + 1, headings);
+        const inner = await pageText(token, budget, b.id, depth + 1, blocks);
         if (inner) lines.push(inner);
       }
     }

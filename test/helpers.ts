@@ -12,6 +12,9 @@ export class FakeKV {
     this.writes++;
     this.store.set(key, value);
   }
+  async delete(key: string) {
+    this.store.delete(key);
+  }
 }
 
 export class FakeSearch {

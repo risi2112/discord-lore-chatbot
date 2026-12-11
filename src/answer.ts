@@ -2,8 +2,8 @@
 
 import { PERSONA, type Campaign } from "./config";
 import { searchFor, type Env } from "./env";
-import type { Heading } from "./notion";
-import type { CampaignContext } from "./sync";
+import type { TextBlock } from "./notion";
+import { blocksKey, type CampaignContext } from "./sync";
 
 const WORKERS_AI_TIMEOUT_MS = 18_000;
 
@@ -106,51 +106,72 @@ export interface SourceLink {
   url: string;
 }
 
+interface SourceRef {
+  label: string;
+  key: string;
+  pageId: string;
+}
+
 const pageIdFromKey = (key: string) => key.replace(/^[a-z]+-/, "").replace(/\.md$/, "");
 
-// Turns the model's SOURCES line into links to the right Notion page and,
-// when the passage it used sits under a heading, to that section.
-export function sourceLinks(
-  sources: string,
-  labels: Record<string, string>,
-  chunks: { key: string; text: string }[],
-  headings: Record<string, Heading[]>,
-): SourceLink[] {
+// Works out which indexed pages the model's SOURCES line names, in the order it names them.
+export function matchSources(sources: string, labels: Record<string, string>): SourceRef[] {
   if (!sources) return [];
   const lower = sources.toLowerCase();
   const sessionNums = new Set([...sources.matchAll(/session\s+(\d+)/gi)].map((m) => m[1]));
-  const found: { key: string; label: string; at: number }[] = [];
+  const found: (SourceRef & { at: number })[] = [];
   for (const [key, label] of Object.entries(labels)) {
     let at = lower.indexOf(label.toLowerCase());
-    if (at < 0) {
+    if (at < 0 && label.startsWith("Wiki:")) {
       const name = label.replace(/^Wiki:\s*/, "").toLowerCase();
-      if (label.startsWith("Wiki:") && name.length > 3) at = lower.indexOf(name);
+      if (name.length > 3) at = lower.indexOf(name);
     }
     if (at < 0) {
       const m = label.match(/^Session (\d+):/);
       if (m && sessionNums.has(m[1])) at = lower.search(new RegExp(`session\\s+${m[1]}\\b`));
     }
-    if (at >= 0) found.push({ key, label, at });
+    if (at >= 0) found.push({ key, label, pageId: pageIdFromKey(key), at });
   }
   found.sort((a, b) => a.at - b.at);
-
-  const links: SourceLink[] = [];
   const seen = new Set<string>();
-  for (const f of found) {
-    if (seen.has(f.key)) continue;
-    seen.add(f.key);
-    const pageId = pageIdFromKey(f.key);
-    let url = `https://www.notion.so/${pageId}`;
-    const chunk = chunks.find((ch) => ch.key === f.key);
-    const pageHeadings = headings[pageId] || [];
-    if (chunk && pageHeadings.length) {
-      const inChunk = [...chunk.text.matchAll(/^#{1,3}\s+(.+)$/gm)].map((m) => m[1].trim());
-      const hit = inChunk.map((t) => pageHeadings.find((h) => h.text === t)).find(Boolean);
-      if (hit) url += `#${hit.id}`;
+  return found.filter((f) => !seen.has(f.key) && seen.add(f.key)).map(({ at: _at, ...ref }) => ref);
+}
+
+const STOP = new Set("the a an and or of to in on at for with from by was were is are be been it its his her their they them he she we you i our your that this what who whom which when where why how did do does about into over".split(" "));
+const words = (t: string) => new Set((t.toLowerCase().match(/[a-z0-9']+/g) || []).filter((w) => w.length > 2 && !STOP.has(w)));
+const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+
+// Picks the paragraph that best matches the answer, preferring paragraphs from
+// the passage the search returned for that page.
+export function pickBlock(blocks: TextBlock[], passage: string | undefined, answerText: string): TextBlock | undefined {
+  if (!blocks.length) return undefined;
+  const target = words(answerText);
+  const inPassage = passage ? blocks.filter((b) => norm(passage).includes(norm(b.text).slice(0, 60))) : [];
+  const pool = inPassage.length ? inPassage : blocks;
+  let best: TextBlock | undefined;
+  let bestScore = 0;
+  for (const b of pool) {
+    let score = 0;
+    for (const w of words(b.text)) if (target.has(w)) score++;
+    if (score > bestScore) {
+      best = b;
+      bestScore = score;
     }
-    links.push({ label: f.label, url });
   }
-  return links;
+  return best;
+}
+
+async function buildLinks(env: Env, refs: SourceRef[], chunks: { key: string; text: string }[], answerText: string): Promise<SourceLink[]> {
+  return Promise.all(
+    refs.slice(0, 4).map(async (ref) => {
+      let url = `https://www.notion.so/${ref.pageId}`;
+      const blocks = await env.LORE.get<TextBlock[]>(blocksKey(ref.pageId), "json").catch(() => null);
+      const passage = chunks.filter((ch) => ch.key === ref.key).map((ch) => ch.text).join("\n");
+      const hit = pickBlock(blocks || [], passage || undefined, answerText);
+      if (hit) url += `#${hit.id}`;
+      return { label: ref.label, url };
+    }),
+  );
 }
 
 export function extractText(out: any): string {
@@ -226,7 +247,7 @@ export interface Answer extends ParsedAnswer {
   links: SourceLink[];
 }
 
-export async function answer(env: Env, c: Campaign, question: string, headings: Record<string, Heading[]> = {}): Promise<Answer> {
+export async function answer(env: Env, c: Campaign, question: string): Promise<Answer> {
   const ctx = await env.LORE.get<CampaignContext>(`context:${c.id}`, "json");
   const found = await retrieve(env, c, question, ctx);
   const system = systemPrompt(c);
@@ -248,5 +269,7 @@ export async function answer(env: Env, c: Campaign, question: string, headings: 
     }
   }
   const parsed = parseAnswer(raw);
-  return { ...parsed, model, links: sourceLinks(parsed.sources, ctx?.labels || {}, found.chunks, headings) };
+  const refs = matchSources(parsed.sources, ctx?.labels || {});
+  const links = await buildLinks(env, refs, found.chunks, `${question}\n${parsed.body}`);
+  return { ...parsed, model, links };
 }

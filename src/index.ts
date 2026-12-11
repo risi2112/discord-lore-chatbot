@@ -3,7 +3,7 @@ import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, NOT_FOUND_COLOR, campaignForC
 import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
-import { loadStatus, syncCampaign } from "./sync";
+import { loadProgress, syncCampaign } from "./sync";
 
 function adminOk(req: Request, env: Env): boolean {
   const key = new URL(req.url).searchParams.get("key");
@@ -78,24 +78,25 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
     // Discord needs a reply within 3 seconds: say "thinking" now, answer after.
     ctx.waitUntil(
       (async () => {
-        const author = { name: clip(`${user} asked: ${question}`, 256) };
+        // The question is the card's title, so it stands out; the asker sits above it.
+        const author = { name: clip(`${user} asked`, 256) };
+        const asked = question.charAt(0).toUpperCase() + question.slice(1);
+        const title = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 256);
         let embed: Embed;
         let log = { answer: "", sources: "", answeredBy: "Failed" };
         try {
-          const status = await loadStatus(env, campaign).catch(() => ({ progress: null, headings: {} }));
-          const a = await answer(env, campaign, question, status.headings);
-          const progress = status.progress;
+          const [a, progress] = await Promise.all([answer(env, campaign, question), loadProgress(env, campaign).catch(() => null)]);
           const loading =
             progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
           embed = {
             author,
-            title: clip(a.title || "From the party journal", 256),
+            title,
             description: clip(a.body, 4000),
             color: playerColor(userId),
             footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
           };
           if (a.links.length) {
-            // Title opens the main source; each source is a link to its page and section.
+            // Clicking the question opens the paragraph the answer came from; each source is a link too.
             embed.url = a.links[0].url;
             embed.description = clip(`${a.body}\n\n${a.links.map((l) => `[${l.label}](${l.url})`).join(" · ")}`, 4000);
             embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
@@ -106,8 +107,8 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
           console.error("answer failed", err);
           embed = {
             author,
-            title: "Couldn't reach the journal",
-            description: "Try again in a minute, or ask Arri.",
+            title,
+            description: "Couldn't reach the journal just now. Try again in a minute, or ask Arri.",
             color: NOT_FOUND_COLOR,
           };
           log.answer = String(err instanceof Error ? err.message : err);

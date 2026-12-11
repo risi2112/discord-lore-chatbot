@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { answer, buildUserMessage, extractText, parseAnswer, sourceLinks } from "../src/answer";
+import { answer, buildUserMessage, extractText, matchSources, parseAnswer, pickBlock } from "../src/answer";
 import { CAMPAIGNS, playerColor } from "../src/config";
 import { COMMANDS } from "../src/discord";
 import worker from "../src/index";
@@ -139,8 +139,8 @@ test("/ask in a linked channel defers, then edits in the answer", async () => {
     assert.deepEqual(await res.json(), { type: 5 });
     await Promise.all(pending);
     const card = edited.embeds[0];
-    assert.equal(card.author.name, "June asked: Where was the log?");
-    assert.equal(card.title, "Davian's delivery log");
+    assert.equal(card.author.name, "June asked");
+    assert.equal(card.title, "Where was the log?");
     assert.equal(card.description, "On the desk in Davian's room.\n\n[Session 20: Just a Druid](https://www.notion.so/abc)");
     assert.equal(card.url, "https://www.notion.so/abc");
     assert.equal(card.footer, undefined);
@@ -217,23 +217,23 @@ test("sets the bot picture and app icon once", async () => {
   assert.equal(patched.length, 2);
 });
 
-test("source links point at the right page and section", () => {
+test("sources map to pages, and links land on the paragraph that matches the answer", () => {
   const labels = {
     "journal-1111.md": "Session 17: Black Water, Blind Rage, and a Daughter Returned",
     "journal-2222.md": "Session 18: Arrival at the Winery",
-    "wiki-3333.md": "Wiki: Bildreth",
+    "wiki-3333.md": "Wiki: Bildrath",
   };
-  const chunks = [
-    { key: "journal-1111.md", text: "Some text\n## At the Lake\nVergil shoved the old man." },
-    { key: "wiki-3333.md", text: "Bildreth runs the inn." },
+  const refs = matchSources("Session 17: Black Water, Blind Rage, and a Daughter Returned, Wiki: Bildrath", labels);
+  assert.deepEqual(refs.map((r) => r.pageId), ["1111", "3333"]);
+  assert.deepEqual(matchSources("Session 18", labels).map((r) => r.pageId), ["2222"]);
+  assert.deepEqual(matchSources("", labels), []);
+
+  const blocks = [
+    { id: "b1", text: "The party rowed out onto the lake in the fog." },
+    { id: "b2", text: "Vergil shoved the old man over the side of the rowboat." },
+    { id: "b3", text: "June found the girl alive under a pile of nets." },
   ];
-  const headings = { "1111": [{ text: "Arrival", id: "aaa" }, { text: "At the Lake", id: "bbb" }] };
-  const links = sourceLinks("Session 17: Black Water, Blind Rage, and a Daughter Returned, Wiki: Bildreth", labels, chunks, headings);
-  assert.deepEqual(links, [
-    { label: "Session 17: Black Water, Blind Rage, and a Daughter Returned", url: "https://www.notion.so/1111#bbb" },
-    { label: "Wiki: Bildreth", url: "https://www.notion.so/3333" },
-  ]);
-  // A bare session number still finds its page.
-  assert.equal(sourceLinks("Session 18", labels, [], {})[0].url, "https://www.notion.so/2222");
-  assert.deepEqual(sourceLinks("", labels, chunks, headings), []);
+  const passage = "The party rowed out onto the lake in the fog.\nVergil shoved the old man over the side of the rowboat.";
+  assert.equal(pickBlock(blocks, passage, "Who did Vergil attack? Vergil shoved the old man into the lake.")?.id, "b2");
+  assert.equal(pickBlock([], passage, "x"), undefined);
 });
