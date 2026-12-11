@@ -5,7 +5,11 @@ import { searchFor, type Env } from "./env";
 import type { TextBlock } from "./notion";
 import { blocksKey, type CampaignContext } from "./sync";
 
-const WORKERS_AI_TIMEOUT_MS = 18_000;
+// Discord allows about 30 seconds in total, so the primary model gets 14s and
+// the backup free model 9s before Claude (if a key is set) is tried.
+const PRIMARY_TIMEOUT_MS = 14_000;
+const BACKUP_TIMEOUT_MS = 9_000;
+const BACKUP_FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 export function systemPrompt(c: Campaign): string {
   return `${PERSONA}
@@ -202,17 +206,16 @@ async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-async function askWorkersAI(env: Env, system: string, user: string): Promise<string> {
-  const model = env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b";
+async function askWorkersAI(env: Env, system: string, user: string, model: string, timeoutMs: number): Promise<string> {
   const out = await withTimeout(
     env.AI.run(model, {
       messages: [
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      max_tokens: 1500, // room for the model's reasoning plus a short answer
+      max_tokens: 2500, // room for the model's reasoning plus a short answer
     }),
-    WORKERS_AI_TIMEOUT_MS,
+    timeoutMs,
   );
   const text = extractText(out).trim();
   if (!text) throw new Error("empty answer from Workers AI");
@@ -259,13 +262,20 @@ export async function answer(env: Env, c: Campaign, question: string): Promise<A
     raw = await askClaude(env, system, user);
     model = "Claude";
   } else {
+    const primary = env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b";
     try {
-      raw = await askWorkersAI(env, system, user);
+      raw = await askWorkersAI(env, system, user, primary, PRIMARY_TIMEOUT_MS);
       model = "Free model";
     } catch (err) {
-      console.warn("Workers AI failed, falling back to Claude:", err);
-      raw = await askClaude(env, system, user);
-      model = "Claude";
+      console.warn(`${primary} failed: ${err instanceof Error ? err.message : String(err)}`);
+      try {
+        raw = await askWorkersAI(env, system, user, BACKUP_FREE_MODEL, BACKUP_TIMEOUT_MS);
+        model = "Free model";
+      } catch (err2) {
+        console.warn(`${BACKUP_FREE_MODEL} failed: ${err2 instanceof Error ? err2.message : String(err2)}`);
+        raw = await askClaude(env, system, user);
+        model = "Claude";
+      }
     }
   }
   const parsed = parseAnswer(raw);

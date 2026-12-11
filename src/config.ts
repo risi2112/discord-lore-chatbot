@@ -41,7 +41,7 @@ export const CAMPAIGNS: Campaign[] = [
 ];
 
 // How the bot talks. Edit freely.
-export const PERSONA = `You are Arri Helper, the party's lore keeper on Discord.
+export const PERSONA = `You are the Lore Master, the party's lore keeper on Discord.
 Tone: natural and concise, like a party member who keeps good notes. No flourishes.`;
 
 // Card stripe for errors.

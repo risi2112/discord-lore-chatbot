@@ -47,7 +47,17 @@ test("prompt carries the index, cited excerpts and the question", async () => {
   assert.match(seen.messages[0].content, /ONLY the campaign notes/);
 });
 
-test("falls back to Claude when the free model fails", async () => {
+test("tries the backup free model, then Claude", async () => {
+  const tried: string[] = [];
+  const { env: env2 } = makeEnv(async (model) => {
+    tried.push(model);
+    if (tried.length === 1) throw new Error("timed out");
+    return { response: "TITLE: Davian\nFrom the backup model.\nSOURCES: Wiki: Davian" };
+  });
+  const viaBackup = await answer(env2, c, "Who is Davian?");
+  assert.equal(viaBackup.body, "From the backup model.");
+  assert.equal(tried[1], "@cf/meta/llama-3.3-70b-instruct-fp8-fast");
+
   const { env } = makeEnv(async () => {
     throw new Error("daily allowance used up");
   });
@@ -140,9 +150,11 @@ test("/ask in a linked channel defers, then edits in the answer", async () => {
     await Promise.all(pending);
     const card = edited.embeds[0];
     assert.equal(card.author.name, "June asked");
-    assert.equal(card.title, "Where was the log?");
-    assert.equal(card.description, "On the desk in Davian's room.\n\n[Session 20: Just a Druid](https://www.notion.so/abc)");
-    assert.equal(card.url, "https://www.notion.so/abc");
+    assert.equal(card.title, undefined);
+    assert.equal(
+      card.description,
+      "[*Where was the log?*](https://www.notion.so/abc)\n\nOn the desk in Davian's room.\n\n[Session 20: Just a Druid](https://www.notion.so/abc)",
+    );
     assert.equal(card.footer, undefined);
     assert.equal(card.color, playerColor("4242"));
     assert.deepEqual(edited.allowed_mentions, { parse: [] });

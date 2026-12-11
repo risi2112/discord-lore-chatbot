@@ -86,10 +86,12 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
     // Discord needs a reply within 3 seconds: say "thinking" now, answer after.
     ctx.waitUntil(
       (async () => {
-        // The question is the card's title, so it stands out; the asker sits above it.
+        // "June asked", then the question in italics (a link to where the answer
+        // came from), then the answer and its sources.
         const author = { name: clip(`${user} asked`, 256) };
         const asked = question.charAt(0).toUpperCase() + question.slice(1);
-        const title = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 256);
+        const q = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 300).replace(/\*/g, "");
+        const color = playerColor(userId);
         let embed: Embed;
         let log = { answer: "", sources: "", answeredBy: "Failed" };
         try {
@@ -98,15 +100,14 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
             progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
           embed = {
             author,
-            title,
-            description: clip(a.body, 4000),
-            color: playerColor(userId),
+            description: clip(`*${q}*\n\n${a.body}`, 4000),
+            color,
             footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
           };
           if (a.links.length) {
             // Clicking the question opens the paragraph the answer came from; each source is a link too.
-            embed.url = a.links[0].url;
-            embed.description = clip(`${a.body}\n\n${a.links.map((l) => `[${l.label}](${l.url})`).join(" · ")}`, 4000);
+            const links = a.links.map((l) => `[${l.label}](${l.url})`).join(" · ");
+            embed.description = clip(`[*${q}*](${a.links[0].url})\n\n${a.body}\n\n${links}`, 4000);
             embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
           }
           if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
@@ -115,9 +116,8 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
           console.error("answer failed", err);
           embed = {
             author,
-            title,
-            description: "Couldn't reach the journal just now. Try again in a minute, or ask Arri.",
-            color: NOT_FOUND_COLOR,
+            description: `*${q}*\n\nCouldn't reach the journal just now. Try again in a minute, or ask Arri.`,
+            color,
           };
           log.answer = String(err instanceof Error ? err.message : err);
         }
