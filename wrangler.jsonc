@@ -43,7 +43,9 @@
     // Pages indexed per run. Lower it if the logs show "exceeded CPU".
     "MAX_PAGES_PER_SYNC": "5",
     // Notion "Arri Helper Log" database: every question and answer is copied here.
-    "LOG_DATA_SOURCE": "43347c77-cb6b-8157-a0c7-000b4fc7af8c"
+    "LOG_DATA_SOURCE": "43347c77-cb6b-8157-a0c7-000b4fc7af8c",
+    // Notion "Trivia Queue" database: approved trivia drafts get posted from here.
+    "TRIVIA_DATA_SOURCE": "43347c77-cb6b-81a7-a233-000b5c1ba2f8"
   },
 
   "observability": { "enabled": true }

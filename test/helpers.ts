@@ -2,15 +2,24 @@
 
 export class FakeKV {
   store = new Map<string, string>();
+  meta = new Map<string, unknown>();
   writes = 0;
   async get(key: string, type?: string): Promise<any> {
     const v = this.store.get(key);
     if (v == null) return null;
     return type === "json" ? JSON.parse(v) : v;
   }
-  async put(key: string, value: string) {
+  async put(key: string, value: string, opts?: { metadata?: unknown }) {
     this.writes++;
     this.store.set(key, value);
+    if (opts?.metadata !== undefined) this.meta.set(key, opts.metadata);
+  }
+  async list(opts: { prefix?: string } = {}) {
+    const keys = [...this.store.keys()]
+      .filter((k) => k.startsWith(opts.prefix ?? ""))
+      .sort()
+      .map((name) => ({ name, metadata: this.meta.get(name) }));
+    return { keys, list_complete: true };
   }
   async delete(key: string) {
     this.store.delete(key);

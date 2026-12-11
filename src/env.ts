@@ -45,6 +45,7 @@ export interface Env {
   CLAUDE_MODEL?: string;
   MAX_PAGES_PER_SYNC?: string;
   LOG_DATA_SOURCE?: string; // Notion "Arri Helper Log" data source; empty = no logging
+  TRIVIA_DATA_SOURCE?: string; // Notion "Trivia Queue" data source; empty = no trivia
 
   // AI Search instances, one per campaign, looked up by name from config.ts
   [binding: string]: unknown;

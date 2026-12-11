@@ -143,3 +143,15 @@ Each table gets its own index, so one table's answers can never pull from anothe
 - `src/answer.ts`: search, prompt, and model calls
 - `src/sync.ts` and `src/notion.ts`: Notion to AI Search indexing
 - `npm test` runs the tests. `npm run typecheck` checks types.
+
+## Game-night trivia
+
+Replaces Apollo's "who's attending" posts. Code: `src/trivia.ts`.
+
+1. Three days before a game, the "D&D trivia drafts" scheduled task writes the trivia into the Notion **Trivia Queue** (under Trivia Drafts) as **Draft**, with the table, game start time and correct answer letter. The Discord message is the page's code block.
+2. Arri reviews it in that Claude chat and says "approved". Claude sets Status to **Approved**.
+3. Within a minute, Lore Master posts it in the table's game channel (`triviaChannelId` in `src/config.ts`) with A–D answer buttons, **I'm in / Maybe / Can't make it**, and **My d6**, opens a "<Weekday> game night" thread on it, and sets the queue Status to **Posted**. A table without `triviaChannelId` gets **Not live**; a draft missing its answer letter or start time gets **Failed** with a note.
+4. Answers are private and the first tap is final. A right answer gets a private d6 card with **Mark as used** (and Undo), a quiet "earned a d6" line in the thread (no ping), and a "Trivia d6 (date)" checkbox on the player's character page in the campaign wiki. The bot finds that page by the wiki's **Discord** column (the player's Discord username, display name or server nickname; separate several with commas). d6s don't expire; **My d6** shows them anytime.
+5. 30 minutes before the game, answers close and the thread pings everyone who clicked **I'm in**. That's the only ping.
+
+To make a table live: put its game channel's ID in `triviaChannelId`, and make sure Lore Master can send messages and create threads there. `/admin/trivia?key=…` runs the trivia step right away.

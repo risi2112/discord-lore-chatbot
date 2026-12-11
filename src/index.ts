@@ -37,6 +37,7 @@ import { fetchPicture, personAskedAbout } from "./portrait";
 import { Budget, logQuestion } from "./notion";
 import type { Env } from "./env";
 import { loadProgress, syncCampaign, type CampaignContext } from "./sync";
+import { TRIVIA_PREFIX, handleTriviaComponent, triviaTick } from "./trivia";
 
 // The schedule fires every minute. A campaign with pages still to load syncs
 // every time; one that is caught up only checks Notion every 5th minute.
@@ -73,9 +74,9 @@ export async function ensureBranding(env: Env): Promise<void> {
 // One run shares a single request budget across campaigns (the free plan allows
 // 50 outside requests per run). Campaigns with pages still to load go first, taking
 // turns by minute; caught-up campaigns are checked for edits every 5th minute.
-async function syncAll(env: Env, minute?: number, only?: string) {
+async function syncAll(env: Env, minute?: number, only?: string, reserved = 0) {
   const results: Record<string, unknown> = {};
-  const budget = new Budget(45);
+  const budget = new Budget(Math.max(10, 45 - reserved));
   let pagesLeft = Math.max(1, Number(env.MAX_PAGES_PER_SYNC || 5));
   const campaigns = only ? CAMPAIGNS.filter((c) => c.id === only) : CAMPAIGNS;
 
@@ -400,6 +401,9 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
     return handleCommand(interaction, env, ctx);
   }
   const customId: string = interaction.data?.custom_id ?? "";
+  if (interaction.type === InteractionType.MESSAGE_COMPONENT && customId.startsWith(TRIVIA_PREFIX)) {
+    return handleTriviaComponent(interaction, env, ctx);
+  }
   if (interaction.type === InteractionType.MESSAGE_COMPONENT && customId.startsWith(FOLLOW_UP_PREFIX)) {
     return handleFollowUpButton(interaction, env);
   }
@@ -427,6 +431,7 @@ export default {
         });
       }
       if (url.pathname === "/admin/sync") return json(await syncAll(env, undefined, url.searchParams.get("campaign") || undefined));
+      if (url.pathname === "/admin/trivia") return json({ calls: await triviaTick(env) });
     }
 
     // Visiting the bot's address registers /ask right away if it isn't yet.
@@ -444,7 +449,12 @@ export default {
       (async () => {
         await ensureCommands(env);
         await ensureBranding(env).catch((err) => console.error("branding failed", err));
-        const results = await syncAll(env, new Date(event.scheduledTime).getUTCMinutes());
+        // Trivia first: posting an approved draft or a pre-game ping can't wait for the sync.
+        const triviaCalls = await triviaTick(env).catch((err) => {
+          console.error("trivia failed", err);
+          return 1;
+        });
+        const results = await syncAll(env, new Date(event.scheduledTime).getUTCMinutes(), undefined, triviaCalls);
         if (Object.keys(results).length) console.log("sync", JSON.stringify(results));
       })(),
     );

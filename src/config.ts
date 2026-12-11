@@ -19,6 +19,10 @@ export interface Campaign {
   wikiDataSource?: string;
   logName: string; // the Campaign option in the Arri Helper Log database
   mascot?: string; // image file in public/, shown in the corner of this campaign's cards
+  // Game-night trivia (see trivia.ts):
+  triviaTable: string; // this table's name in the Trivia Queue's Table column
+  triviaChannelId?: string; // where approved trivia is posted; empty = not live yet
+  guildId?: string; // the Discord server, for links to the posted trivia
 }
 
 // The bot's own picture (Discord profile and command-menu icon), from public/.
@@ -37,6 +41,8 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "2ad47c77-cb6b-8188-a6b2-000b15ec8417", // CoS Journals 2
     wikiDataSource: "99447c77-cb6b-820e-8858-0713969d0693", // CoS 2 Campaign Wiki
     logName: "CoS 2",
+    triviaTable: "CoS2",
+    triviaChannelId: "1580995218399039599", // #ask-the-journal (private, for testing)
   },
   {
     id: "cos1",
@@ -48,6 +54,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "b4b4a215-c2e0-4d11-be91-bf35c484232b", // CoS Journals
     wikiDataSource: "43147c77-cb6b-81b2-b9a9-000b17ed1ed1", // CoS 1 Campaign Wiki
     logName: "CoS 1",
+    triviaTable: "CoS1",
   },
   {
     id: "toa2",
@@ -59,6 +66,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "1fe47c77-cb6b-810f-8e40-000b5c3f0fac", // ToA2 Journals
     wikiDataSource: "d3e47c77-cb6b-8308-af35-872cf025328c", // ToA 2 Campaign Wiki
     logName: "ToA 2",
+    triviaTable: "ToA2",
   },
   {
     id: "awa",
@@ -70,6 +78,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "1fe47c77-cb6b-819e-9e7f-000b368c31a5", // ToA Journals
     wikiDataSource: "9c047c77-cb6b-8228-902b-071e1b7216be", // AWA Campaign Wiki
     logName: "ToA",
+    triviaTable: "AWA",
   },
 ];
 

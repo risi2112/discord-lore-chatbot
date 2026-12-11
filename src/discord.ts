@@ -3,7 +3,7 @@
 const DISCORD_API = "https://discord.com/api/v10";
 
 export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2, MESSAGE_COMPONENT: 3, MODAL_SUBMIT: 5 } as const;
-export const ResponseType = { PONG: 1, MESSAGE: 4, DEFERRED_MESSAGE: 5, DEFERRED_UPDATE: 6, MODAL: 9 } as const;
+export const ResponseType = { PONG: 1, MESSAGE: 4, DEFERRED_MESSAGE: 5, DEFERRED_UPDATE: 6, UPDATE_MESSAGE: 7, MODAL: 9 } as const;
 export const EPHEMERAL = 1 << 6;
 
 export function hexToBytes(hex: string): Uint8Array {
