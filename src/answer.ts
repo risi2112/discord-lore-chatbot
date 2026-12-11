@@ -39,7 +39,7 @@ async function retrieve(env: Env, c: Campaign, question: string, ctx: CampaignCo
   try {
     const res = await searchFor(env, c.searchBinding).search({
       query: question,
-      ai_search_options: { retrieval: { max_num_results: 8, match_threshold: 0.3 } },
+      ai_search_options: { retrieval: { max_num_results: 6, match_threshold: 0.3 } },
     });
     return (res.chunks || [])
       .map((ch) => {

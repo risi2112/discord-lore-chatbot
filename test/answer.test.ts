@@ -134,3 +134,20 @@ test("admin links need the key", async () => {
   const res = await worker.fetch(new Request("https://bot.example/admin/sync?key=wrong"), { ADMIN_KEY: "right" } as any, ctxStub().ctx);
   assert.equal(res.status, 404);
 });
+
+test("registers /ask once on the schedule", async () => {
+  const { ensureCommands } = await import("../src/index");
+  const kv = new FakeKV();
+  let puts = 0;
+  const m = mockFetch((url, init) => {
+    if (url === "https://discord.com/api/v10/applications/app/commands" && init.method === "PUT") {
+      puts++;
+      return new Response("[]", { status: 200 });
+    }
+  });
+  restore = m.restore;
+  const env: any = { LORE: kv, DISCORD_BOT_TOKEN: "t", DISCORD_APPLICATION_ID: "app" };
+  await ensureCommands(env);
+  await ensureCommands(env);
+  assert.equal(puts, 1);
+});

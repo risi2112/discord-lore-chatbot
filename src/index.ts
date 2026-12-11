@@ -9,6 +9,18 @@ function adminOk(req: Request, env: Env): boolean {
   return !!env.ADMIN_KEY && key === env.ADMIN_KEY;
 }
 
+// Registers /ask with Discord the first time the schedule runs (and again
+// whenever COMMANDS_VERSION changes), so no manual step is needed.
+const COMMANDS_VERSION = "1";
+
+export async function ensureCommands(env: Env): Promise<void> {
+  if (!env.DISCORD_BOT_TOKEN) return;
+  if ((await env.LORE.get("commands-version")) === COMMANDS_VERSION) return;
+  const res = await registerCommands(env.DISCORD_APPLICATION_ID, env.DISCORD_BOT_TOKEN);
+  if (res.ok) await env.LORE.put("commands-version", COMMANDS_VERSION);
+  else console.error("command registration failed", res.status, await res.text());
+}
+
 async function syncAll(env: Env) {
   const results: Record<string, unknown> = {};
   for (const c of CAMPAIGNS) {
@@ -81,6 +93,7 @@ export default {
       if (!adminOk(req, env)) return new Response("Not found", { status: 404 });
       if (url.pathname === "/admin/register") {
         const res = await registerCommands(env.DISCORD_APPLICATION_ID, env.DISCORD_BOT_TOKEN);
+        if (res.ok) await env.LORE.put("commands-version", COMMANDS_VERSION);
         return new Response(res.ok ? "The /ask command is registered." : `Discord said ${res.status}: ${await res.text()}`, {
           status: res.ok ? 200 : 500,
         });
@@ -92,6 +105,11 @@ export default {
   },
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(syncAll(env).then((r) => console.log("sync", JSON.stringify(r))));
+    ctx.waitUntil(
+      (async () => {
+        await ensureCommands(env);
+        console.log("sync", JSON.stringify(await syncAll(env)));
+      })(),
+    );
   },
 } satisfies ExportedHandler<Env>;

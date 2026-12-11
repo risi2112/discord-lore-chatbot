@@ -17,9 +17,9 @@ Plan on about an hour. Do the steps in order: later steps need values from earli
 ### 1. Discord app
 
 1. Go to <https://discord.com/developers/applications>. Open your existing **Arri Helper** app, or create one with **New Application**.
-2. On **General Information**, copy 📋 **Application ID** and 📋 **Public Key**.
+2. On **General Information**, note the **Application ID** and **Public Key**. These are public values: put them in `wrangler.jsonc` under `vars` (`DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`).
 3. On **Bot**, click **Reset Token** and copy 📋 **Bot Token**. Discord shows it only once.
-4. On **Installation**, under Guild Install, make sure the scopes include `applications.commands` and `bot`. Open the install link and add the app to **Arri's D&D Universe**.
+4. Add the app to **Arri's D&D Universe** with this link (swap in the Application ID): `https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&scope=applications.commands%20bot&permissions=2048`
 
 Leave this tab open. You'll come back in step 5.
 
@@ -51,8 +51,6 @@ All of this happens in the same Cloudflare account as arridnd.com.
 
    | Name | Value |
    |---|---|
-   | `DISCORD_PUBLIC_KEY` | 📋 Public Key |
-   | `DISCORD_APPLICATION_ID` | 📋 Application ID |
    | `DISCORD_BOT_TOKEN` | 📋 Bot Token |
    | `NOTION_TOKEN` | 📋 Internal Integration Secret |
    | `ADMIN_KEY` | Make up a long random password. It protects the admin links below. |
@@ -62,11 +60,11 @@ All of this happens in the same Cloudflare account as arridnd.com.
 
 ### 5. Connect Discord to the Worker
 
-Back in the Discord Developer Portal → **General Information**, paste the Worker address into **Interactions Endpoint URL** and save. Discord sends a test request. If saving fails, the `DISCORD_PUBLIC_KEY` secret is missing or wrong.
+Back in the Discord Developer Portal → **General Information**, paste the Worker address into **Interactions Endpoint URL** and save. Discord sends a test request. If saving fails, the Worker isn't deployed yet or `DISCORD_PUBLIC_KEY` in `wrangler.jsonc` is wrong.
 
 ### 6. Register `/ask`
 
-Open this in your browser, using your Worker address and admin password:
+This happens on its own the first time the 10-minute schedule runs (within 10 minutes of deploying). To do it right away, open this in your browser, using your Worker address and admin password:
 
 ```
 https://arri-helper.<something>.workers.dev/admin/register?key=YOUR_ADMIN_KEY

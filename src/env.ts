@@ -27,9 +27,11 @@ export interface Env {
   AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
   LORE: KVNamespace;
 
-  // Secrets (set in the Cloudflare dashboard, never in code)
+  // Public Discord app values (wrangler.jsonc "vars")
   DISCORD_PUBLIC_KEY: string;
   DISCORD_APPLICATION_ID: string;
+
+  // Secrets (set in the Cloudflare dashboard, never in code)
   DISCORD_BOT_TOKEN: string;
   NOTION_TOKEN: string;
   ADMIN_KEY: string;

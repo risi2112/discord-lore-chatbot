@@ -24,7 +24,7 @@ export const CAMPAIGNS: Campaign[] = [
     id: "cos2",
     name: "Curse of Strahd (Thursday table)",
     channelIds: [
-      // "PASTE_CHANNEL_ID_HERE",
+      "1580995218399039599", // #ask-the-journal (private, for testing)
     ],
     searchBinding: "SEARCH_COS2",
     journalsDataSource: "2ad47c77-cb6b-8188-a6b2-000b15ec8417", // CoS Journals 2

@@ -16,13 +16,16 @@
   // Small key-value store for sync progress and the session/wiki index.
   // Create a KV namespace in the dashboard and paste its ID here.
   "kv_namespaces": [
-    { "binding": "LORE", "id": "PASTE_KV_NAMESPACE_ID_HERE" }
+    { "binding": "LORE", "id": "fa3be444d09242499d4289b85fea2073" }
   ],
 
   // Check Notion for new or edited pages every 10 minutes.
   "triggers": { "crons": ["*/10 * * * *"] },
 
   "vars": {
+    // Discord app "Arri Helper". These two are public values, not secrets.
+    "DISCORD_APPLICATION_ID": "1580975736456749221",
+    "DISCORD_PUBLIC_KEY": "c4ff74d2a892b95d2bbc71d32b2bd7ae6d724efc352589faa66ba08b7b7eda3e",
     // "workers-ai" = free model first, Claude only as backup. "claude" = always Claude.
     "ANSWER_MODEL": "workers-ai",
     "WORKERS_AI_MODEL": "@cf/openai/gpt-oss-120b",
