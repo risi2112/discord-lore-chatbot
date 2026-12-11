@@ -182,13 +182,33 @@ function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Respo
         if (where.inThread && where.channelId) await linkThread(env, where.channelId, convId);
       }
       const { embed, log, picture } = await makeCard(env, campaign, question, asker, conv.turns);
-      await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], followUpButton(convId), picture);
+      // Post the answer as the bot's own message (pings the asker, no "original message was
+      // deleted" line), then remove the private "Checking the journal…" note. If the bot can't
+      // post there, answer through the command instead.
+      const sent =
+        env.DISCORD_BOT_TOKEN && where.channelId
+          ? await sendMessage(env.DISCORD_BOT_TOKEN, where.channelId, {
+              content: asker.userId ? `<@${asker.userId}>` : undefined,
+              ping: asker.userId,
+              embeds: [embed],
+              components: followUpButton(convId),
+              file: picture,
+            })
+          : undefined;
+      if (sent) {
+        await fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APPLICATION_ID}/${interaction.token}/messages/@original`, {
+          method: "DELETE",
+        }).catch(() => undefined);
+      } else {
+        await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], followUpButton(convId), picture);
+      }
       await rememberTurn(env, convId, conv, question, log.answer);
       await logToNotion(env, campaign, question, asker, log);
     })(),
   );
-  // A normal (not deferred) placeholder, so the answer can arrive as a separate message that pings.
-  return json({ type: ResponseType.MESSAGE, data: { content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
+  // A private placeholder only the asker sees; the answer arrives as a separate message that pings.
+  // (Not deferred: after a deferred reply Discord would turn the answer into an edit.)
+  return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
 }
 
 // Finds a text box's value in a submitted pop-up, wherever Discord nested it.

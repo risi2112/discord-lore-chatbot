@@ -13,6 +13,7 @@ const people = [
   { name: "Ireena Kolyana", pageId: "p-ireena" },
   { name: "Ismark Kolyana", pageId: "p-ismark" },
   { name: "Father Donavich", pageId: "p-donavich" },
+  { name: "Parriwimple", pageId: "p-parri" },
 ];
 
 test("pictures only for questions about who someone is", () => {
@@ -20,6 +21,8 @@ test("pictures only for questions about who someone is", () => {
   assert.equal(personAskedAbout("who's ismark", people)?.pageId, "p-ismark");
   assert.equal(personAskedAbout("Tell me about Father Donavich", people)?.pageId, "p-donavich");
   assert.equal(personAskedAbout("Ireena?", people)?.pageId, "p-ireena");
+  assert.equal(personAskedAbout("Who is perriwimple?", people)?.pageId, "p-parri");
+  assert.equal(personAskedAbout("who is irena", people)?.pageId, "p-ireena");
   assert.equal(personAskedAbout("Where did Ireena go after the funeral?", people), undefined);
   assert.equal(personAskedAbout("Who is the burgomaster?", people), undefined);
   // "Kolyana" alone is ambiguous; the full name wins.

@@ -23,6 +23,20 @@ const nameWords = (name: string) =>
 // Only questions about who/what someone is get a picture, not every question that mentions a name.
 const ABOUT = /^\s*(who|what)\s*(?:'s|’s|\s+is|\s+was|\s+are|\s+were)\b|\btell me (?:about|more about)\b|\bwhat do (?:we|i) know about\b/i;
 
+// Small spelling slips ("Perriwimple" for "Parriwimple") still count as the same name.
+function closeEnough(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 2) return false;
+  const allowed = a.length >= 8 ? 2 : 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length] <= allowed;
+}
+
 export function personAskedAbout(question: string, people: Person[] | undefined): Person | undefined {
   if (!people?.length) return undefined;
   const q = question.trim();
@@ -31,7 +45,8 @@ export function personAskedAbout(question: string, people: Person[] | undefined)
   const asked = new Set(q.toLowerCase().match(/[a-z0-9']+/g) || []);
   let best: { p: Person; score: number } | undefined;
   for (const p of people) {
-    const score = nameWords(p.name).filter((w) => asked.has(w)).length;
+    const askedWords = [...asked];
+    const score = nameWords(p.name).filter((w) => asked.has(w) || askedWords.some((a) => closeEnough(a, w))).length;
     if (score > 0 && (!best || score > best.score || (score === best.score && p.name.length > best.p.name.length))) best = { p, score };
   }
   return best?.p;

@@ -411,3 +411,42 @@ test("/q inside a follow-up thread keeps the thread's history", async () => {
     c.channelIds.pop();
   }
 });
+
+test("with channel access, the answer is the bot's own message and the private placeholder goes away", async () => {
+  c.channelIds.push("123");
+  try {
+    const { env } = makeEnv(async () => ({ response: "TITLE: x\nDavian runs the winery.\nSOURCES: none" }));
+    const { req, pub } = await signed({
+      type: 2,
+      token: "tok",
+      channel_id: "123",
+      member: { user: { id: "4242", global_name: "June" } },
+      data: { name: "q", options: [{ name: "question", value: "Who runs the winery?" }] },
+    });
+    let sent: any;
+    let deleted = false;
+    const m = mockFetch((url, init) => {
+      if (url === "https://discord.com/api/v10/channels/123/messages" && init.method === "POST") {
+        sent = JSON.parse(String(init.body));
+        assert.equal((init.headers as any).Authorization, "Bot bt");
+        return jsonRes({ id: "m1" });
+      }
+      if (url === "https://discord.com/api/v10/webhooks/app/tok/messages/@original" && init.method === "DELETE") {
+        deleted = true;
+        return new Response(null, { status: 204 });
+      }
+    });
+    restore = m.restore;
+    const { ctx, pending } = ctxStub();
+    const res = await worker.fetch(req, { ...env, DISCORD_PUBLIC_KEY: pub, DISCORD_APPLICATION_ID: "app", DISCORD_BOT_TOKEN: "bt" }, ctx);
+    const first: any = await res.json();
+    assert.equal(first.data.flags, 64); // only the asker sees "Checking the journal…"
+    await Promise.all(pending);
+    assert.equal(sent.content, "<@4242>");
+    assert.deepEqual(sent.allowed_mentions, { users: ["4242"] });
+    assert.match(sent.embeds[0].description, /Davian runs the winery/);
+    assert.ok(deleted);
+  } finally {
+    c.channelIds.pop();
+  }
+});
