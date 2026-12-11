@@ -41,7 +41,9 @@ export const CAMPAIGNS: Campaign[] = [
   {
     id: "cos1",
     name: "Curse of Strahd (Friday table)",
-    channelIds: [],
+    channelIds: [
+      "1581033447512608828", // #cos-ask-the-journal on the Curse of Strahd server (private, for testing)
+    ],
     searchBinding: "SEARCH_COS1",
     journalsDataSource: "b4b4a215-c2e0-4d11-be91-bf35c484232b", // CoS Journals
     wikiDataSource: "43147c77-cb6b-81b2-b9a9-000b17ed1ed1", // CoS 1 Campaign Wiki
@@ -50,7 +52,9 @@ export const CAMPAIGNS: Campaign[] = [
   {
     id: "toa2",
     name: "Tomb of Annihilation (ToA 2)",
-    channelIds: [],
+    channelIds: [
+      "1581033903416680458", // #ask-the-journal on the Tomb of Annihilation server (private, for testing)
+    ],
     searchBinding: "SEARCH_TOA2",
     journalsDataSource: "1fe47c77-cb6b-810f-8e40-000b5c3f0fac", // ToA2 Journals (no player wiki yet)
     logName: "ToA 2",
