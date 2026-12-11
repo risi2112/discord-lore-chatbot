@@ -20,9 +20,6 @@ const GENERIC = new Set("the of and lady lord sir madame father mother brother s
 const nameWords = (name: string) =>
   (name.toLowerCase().match(/[a-z0-9']+/g) || []).filter((w) => w.length >= 3 && !GENERIC.has(w));
 
-// Only questions about who/what someone is get a picture, not every question that mentions a name.
-const ABOUT = /^\s*(who|what)\s*(?:'s|’s|\s+is|\s+was|\s+are|\s+were)\b|\btell me (?:about|more about)\b|\bwhat do (?:we|i) know about\b/i;
-
 // Small spelling slips ("Perriwimple" for "Parriwimple") still count as the same name.
 function closeEnough(a: string, b: string): boolean {
   if (a === b) return true;
@@ -37,17 +34,30 @@ function closeEnough(a: string, b: string): boolean {
   return prev[b.length] <= allowed;
 }
 
+// Only questions that are about a person get a picture: "Who is Ireena?", "Tell me about
+// Father Donavich", or just "Ireena?". After the lead-in, the rest of the question has to be
+// mostly that person's name, so "What's happening with the wine?" never picks up a face.
+const LEAD_IN =
+  /^\s*(?:(?:who|what)\s*(?:'s|’s|\s+is|\s+was|\s+are|\s+were)|tell me (?:more )?about|what do (?:we|i) know about|remind me who)\s+/i;
+const FILLER = new Set("the a an again exactly".split(" "));
+
 export function personAskedAbout(question: string, people: Person[] | undefined): Person | undefined {
   if (!people?.length) return undefined;
-  const q = question.trim();
-  const bare = /^[\p{L}'.-]+(?:\s+[\p{L}'.-]+){0,2}\??$/u.test(q); // just a name, e.g. "Ireena?" or "Father Donavich"
-  if (!ABOUT.test(q) && !bare) return undefined;
-  const asked = new Set(q.toLowerCase().match(/[a-z0-9']+/g) || []);
+  const q = question.trim().replace(/[?!.]+$/, "");
+  const leadIn = q.match(LEAD_IN);
+  const rest = leadIn ? q.slice(leadIn[0].length) : q;
+  const restWords = (rest.toLowerCase().match(/[a-z0-9']+/g) || []).filter((w) => !FILLER.has(w));
+  // Without a lead-in, only a bare name (up to three words) counts.
+  if (!leadIn && restWords.length > 3) return undefined;
+  if (!restWords.length || restWords.length > 4) return undefined;
+
   let best: { p: Person; score: number } | undefined;
   for (const p of people) {
-    const askedWords = [...asked];
-    const score = nameWords(p.name).filter((w) => asked.has(w) || askedWords.some((a) => closeEnough(a, w))).length;
-    if (score > 0 && (!best || score > best.score || (score === best.score && p.name.length > best.p.name.length))) best = { p, score };
+    const name = nameWords(p.name);
+    const matched = restWords.filter((w) => name.some((n) => n === w || closeEnough(w, n))).length;
+    // Most of what's left must be the name ("Ireena", "Ireena Kolyana", "Father Donavich").
+    if (!matched || matched * 2 < restWords.filter((w) => !GENERIC.has(w)).length) continue;
+    if (!best || matched > best.score || (matched === best.score && p.name.length > best.p.name.length)) best = { p, score: matched };
   }
   return best?.p;
 }

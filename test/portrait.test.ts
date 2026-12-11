@@ -24,6 +24,12 @@ test("pictures only for questions about who someone is", () => {
   assert.equal(personAskedAbout("Who is perriwimple?", people)?.pageId, "p-parri");
   assert.equal(personAskedAbout("who is irena", people)?.pageId, "p-ireena");
   assert.equal(personAskedAbout("Where did Ireena go after the funeral?", people), undefined);
+  assert.equal(
+    personAskedAbout('What\'s happening with the "Wine Flowing Again" what are the details for Break the Curse?', people),
+    undefined,
+  );
+  assert.equal(personAskedAbout("What is Ireena's relationship with Strahd?", people), undefined);
+  assert.equal(personAskedAbout("What do we know about Ismark?", people)?.pageId, "p-ismark");
   assert.equal(personAskedAbout("Who is the burgomaster?", people), undefined);
   // "Kolyana" alone is ambiguous; the full name wins.
   assert.equal(personAskedAbout("Who is Ireena Kolyana?", people)?.pageId, "p-ireena");
