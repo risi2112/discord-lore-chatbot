@@ -8,6 +8,13 @@ A Discord lore keeper for your campaigns. Players type `/ask` in their table's c
 
 **Starting table:** CoS 2 (Thursday). It reads two databases: **CoS Journals 2** (the recaps) and **CoS 2 Campaign Wiki** (NPCs, items, locations, quests, players).
 
+## Current setup (CoS 2 pilot)
+
+- Worker: `https://arri-helper.risi2112.workers.dev`, deployed automatically from `main`
+- Discord: app **Arri Helper** in Arri's D&D Universe; test channel **#ask-the-journal** (private)
+- Notion: connection **Arri Helper** (read-only) with access to CoS Journals 2 and CoS 2 Campaign Wiki only
+- Cloudflare: AI Search instance `cos2-lore`, KV namespace `arri-helper-lore`
+
 ---
 
 ## Setup checklist
