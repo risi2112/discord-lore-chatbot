@@ -19,10 +19,12 @@ import {
   startThread,
   verifyDiscordRequest,
   type Embed,
+  type Upload,
 } from "./discord";
+import { fetchPicture, personAskedAbout } from "./portrait";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
-import { loadProgress, syncCampaign } from "./sync";
+import { loadProgress, syncCampaign, type CampaignContext } from "./sync";
 
 // The schedule fires every minute. A campaign with pages still to load syncs
 // every time; one that is caught up only checks Notion every 5th minute.
@@ -100,9 +102,17 @@ async function makeCard(env: Env, campaign: Campaign, question: string, asker: A
   const q = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 300).replace(/\*/g, "");
   const color = playerColor(asker.userId);
   let embed: Embed;
+  let picture: Upload | undefined;
   let log = { answer: "", sources: "", answeredBy: "Failed" };
   try {
-    const [a, progress] = await Promise.all([answer(env, campaign, question, history), loadProgress(env, campaign).catch(() => null)]);
+    // "Who is Ireena?" also fetches the picture from her wiki card, alongside the answer.
+    const context = await env.LORE.get<CampaignContext>(`context:${campaign.id}`, "json").catch(() => null);
+    const person = env.NOTION_TOKEN ? personAskedAbout(question, context?.people) : undefined;
+    const [a, progress, pic] = await Promise.all([
+      answer(env, campaign, question, history),
+      loadProgress(env, campaign).catch(() => null),
+      person ? fetchPicture(env.NOTION_TOKEN, person.pageId) : Promise.resolve(null),
+    ]);
     const loading =
       progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
     embed = {
@@ -117,14 +127,17 @@ async function makeCard(env: Env, campaign: Campaign, question: string, asker: A
       embed.description = clip(`*${q}*\n\n${a.body}\n\n${links}`, 4000);
       embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
     }
-    if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
+    if (pic && a.found) {
+      picture = pic;
+      embed.thumbnail = { url: `attachment://${pic.filename}` };
+    } else if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
     log = { answer: a.body, sources: a.sources, answeredBy: a.model };
   } catch (err) {
     console.error("answer failed", err);
     embed = { author, description: `*${q}*\n\nCouldn't reach the journal just now. Try again in a minute, or ask Arri.`, color };
     log.answer = String(err instanceof Error ? err.message : err);
   }
-  return { embed, log };
+  return { embed, log, picture };
 }
 
 async function logToNotion(env: Env, campaign: Campaign, question: string, asker: Asker, log: { answer: string; sources: string; answeredBy: string }) {
@@ -167,8 +180,8 @@ function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Respo
         conv = { campaign: campaign.id, title: question, turns: [], threadId: where.inThread ? where.channelId : undefined };
         if (where.inThread && where.channelId) await linkThread(env, where.channelId, convId);
       }
-      const { embed, log } = await makeCard(env, campaign, question, asker, conv.turns);
-      await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], followUpButton(convId));
+      const { embed, log, picture } = await makeCard(env, campaign, question, asker, conv.turns);
+      await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], followUpButton(convId), picture);
       await rememberTurn(env, convId, conv, question, log.answer);
       await logToNotion(env, campaign, question, asker, log);
     })(),
@@ -231,8 +244,9 @@ function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext)
         await tellAsker("Couldn't post in the follow-up thread. Lore Master may need permission to send messages in threads. Ask Arri.");
         return;
       }
-      const { embed, log } = await makeCard(env, campaign, question, asker, conv.turns);
+      const { embed, log, picture } = await makeCard(env, campaign, question, asker, conv.turns);
       await sendMessage(env.DISCORD_BOT_TOKEN, threadId, {
+        file: picture,
         content: asker.userId ? `<@${asker.userId}>` : undefined,
         ping: asker.userId,
         embeds: [embed],

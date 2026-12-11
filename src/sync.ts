@@ -41,6 +41,7 @@ export interface CampaignContext {
   roster: string; // one line per wiki entry
   sessions: string; // one line per journal
   labels: Record<string, string>; // item key -> human label for citing sources
+  people?: { name: string; pageId: string }[]; // NPC and player wiki cards, for portraits
 }
 
 interface Entry {
@@ -74,7 +75,11 @@ export function buildContext(journals: Row[], wiki: Row[]): CampaignContext {
     })
     .join("\n");
 
-  return { roster, sessions, labels };
+  const people = wiki
+    .filter((r) => /\b(NPC|Player)\b/i.test(r.props.Tags || ""))
+    .map((r) => ({ name: r.title, pageId: r.id }));
+
+  return { roster, sessions, labels, people };
 }
 
 export function documentText(kind: Kind, row: Row, body: string): string {

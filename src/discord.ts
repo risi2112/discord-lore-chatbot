@@ -72,13 +72,11 @@ export async function postAnswerWithPing(
   userId: string | undefined,
   embeds: Embed[],
   components?: unknown[],
+  file?: Upload,
 ): Promise<void> {
   if (userId) {
-    const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: `<@${userId}>`, embeds, components, allowed_mentions: { users: [userId] } }),
-    });
+    const { body, headers } = messageBody({ content: `<@${userId}>`, embeds, components, allowed_mentions: { users: [userId] } }, file);
+    const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}`, { method: "POST", headers, body });
     if (res.ok) {
       const del = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
       if (!del.ok) console.error("Discord delete placeholder failed", del.status, await del.text());
@@ -86,7 +84,25 @@ export async function postAnswerWithPing(
     }
     console.error("Discord follow-up failed", res.status, await res.text());
   }
-  await editOriginal(applicationId, token, { embeds, components });
+  // The fallback edit carries no upload, so drop a picture reference that would point at nothing.
+  const plain = embeds.map((e) => (e.thumbnail?.url.startsWith("attachment://") ? { ...e, thumbnail: undefined } : e));
+  await editOriginal(applicationId, token, { embeds: plain, components });
+}
+
+// A picture to upload with a message (shown in the card through "attachment://name").
+export interface Upload {
+  bytes: Uint8Array;
+  filename: string;
+  contentType: string;
+}
+
+// JSON body, or multipart when a picture rides along.
+function messageBody(payload: Record<string, unknown>, file?: Upload): { body: BodyInit; headers: Record<string, string> } {
+  if (!file) return { body: JSON.stringify(payload), headers: { "content-type": "application/json" } };
+  const form = new FormData();
+  form.append("payload_json", JSON.stringify({ ...payload, attachments: [{ id: 0, filename: file.filename }] }));
+  form.append("files[0]", new Blob([file.bytes], { type: file.contentType }), file.filename);
+  return { body: form, headers: {} };
 }
 
 // --- Follow-up threads ---
@@ -149,16 +165,21 @@ export async function startThread(botToken: string, channelId: string, messageId
 export async function sendMessage(
   botToken: string,
   channelId: string,
-  message: { content?: string; embeds?: Embed[]; components?: unknown[]; ping?: string },
+  message: { content?: string; embeds?: Embed[]; components?: unknown[]; ping?: string; file?: Upload },
 ): Promise<string | undefined> {
-  const res = await botFetch(botToken, `/channels/${channelId}/messages`, {
-    method: "POST",
-    body: {
+  const { body, headers } = messageBody(
+    {
       content: message.content,
       embeds: message.embeds,
       components: message.components,
       allowed_mentions: message.ping ? { users: [message.ping] } : { parse: [] },
     },
+    message.file,
+  );
+  const res = await fetch(`${DISCORD_API}/channels/${channelId}/messages`, {
+    method: "POST",
+    headers: { Authorization: `Bot ${botToken}`, ...headers },
+    body,
   });
   if (!res.ok) {
     console.error("Discord send failed", res.status, await res.text());
