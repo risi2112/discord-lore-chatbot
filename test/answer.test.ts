@@ -65,7 +65,9 @@ test("tries the backup free model, then Claude", async () => {
     if (url === "https://api.anthropic.com/v1/messages") {
       const body = JSON.parse(String(init.body));
       assert.equal(body.model, "claude-haiku-5-5");
-      return jsonRes({ content: [{ type: "text", text: "TITLE: Davian\nFrom Claude.\nSOURCES: Wiki: Davian" }] });
+      assert.deepEqual(body.thinking, { type: "disabled" });
+      // A thinking block before the text must not be mistaken for the answer.
+      return jsonRes({ content: [{ type: "thinking", thinking: "..." }, { type: "text", text: "TITLE: Davian\nFrom Claude.\nSOURCES: Wiki: Davian" }] });
     }
   });
   restore = m.restore;
@@ -158,7 +160,7 @@ test("/ask in a linked channel defers, then posts the answer with a ping", async
     assert.equal(card.title, undefined);
     assert.equal(
       card.description,
-      "[*Where was the log?*](https://www.notion.so/abc)\n\nOn the desk in Davian's room.\n\n[Session 20: Just a Druid](https://www.notion.so/abc)",
+      "*Where was the log?*\n\nOn the desk in Davian's room.\n\n[Session 20: Just a Druid](https://www.notion.so/abc)",
     );
     assert.equal(card.footer, undefined);
     assert.equal(card.color, playerColor("4242"));

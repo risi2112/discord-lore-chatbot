@@ -86,8 +86,7 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
     // Discord needs a reply within 3 seconds: say "thinking" now, answer after.
     ctx.waitUntil(
       (async () => {
-        // "June asked", then the question in italics (a link to where the answer
-        // came from), then the answer and its sources.
+        // "June asked", then the question in italics, then the answer and its sources.
         const author = { name: clip(`${user} asked`, 256) };
         const asked = question.charAt(0).toUpperCase() + question.slice(1);
         const q = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 300).replace(/\*/g, "");
@@ -105,9 +104,9 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
             footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
           };
           if (a.links.length) {
-            // Clicking the question opens the paragraph the answer came from; each source is a link too.
+            // Each source links to the paragraph in the Notion recap it came from.
             const links = a.links.map((l) => `[${l.label}](${l.url})`).join(" · ");
-            embed.description = clip(`[*${q}*](${a.links[0].url})\n\n${a.body}\n\n${links}`, 4000);
+            embed.description = clip(`*${q}*\n\n${a.body}\n\n${links}`, 4000);
             embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
           }
           if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };

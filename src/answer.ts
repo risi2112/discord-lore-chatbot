@@ -223,27 +223,51 @@ async function askWorkersAI(env: Env, system: string, user: string, model: strin
   return text;
 }
 
+// Haiku 5.5 can think before answering. With a small max_tokens the thinking can use
+// up the whole budget and leave no answer, so thinking is turned off (faster, and these
+// answers are short). If the API refuses that setting, the call is retried with
+// thinking left on and a budget big enough for both.
+let thinkingOffRejected = false;
+
 async function askClaude(env: Env, system: string, user: string, timeoutMs: number): Promise<string> {
   if (!env.ANTHROPIC_API_KEY) throw new Error("no ANTHROPIC_API_KEY set");
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    signal: AbortSignal.timeout(timeoutMs),
-    method: "POST",
-    headers: {
-      "x-api-key": env.ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: env.CLAUDE_MODEL || "claude-haiku-5-5",
-      max_tokens: 600,
-      system,
-      messages: [{ role: "user", content: user }],
-    }),
-  });
+  const signal = AbortSignal.timeout(timeoutMs);
+  const call = (thinkingOff: boolean) =>
+    fetch("https://api.anthropic.com/v1/messages", {
+      signal,
+      method: "POST",
+      headers: {
+        "x-api-key": env.ANTHROPIC_API_KEY!,
+        "anthropic-version": "2023-06-01",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: env.CLAUDE_MODEL || "claude-haiku-5-5",
+        max_tokens: thinkingOff ? 1000 : 8000,
+        ...(thinkingOff ? { thinking: { type: "disabled" } } : {}),
+        system,
+        messages: [{ role: "user", content: user }],
+      }),
+    });
+
+  let res = await call(!thinkingOffRejected);
+  if (res.status === 400 && !thinkingOffRejected) {
+    const body = await res.text();
+    console.warn("Claude rejected thinking:disabled, retrying with thinking on:", body.slice(0, 200));
+    thinkingOffRejected = true;
+    res = await call(false);
+  }
   if (!res.ok) throw new Error(`Claude ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data: any = await res.json();
-  const text = (data.content || []).map((b: any) => b?.text || "").join("").trim();
-  if (!text) throw new Error("empty answer from Claude");
+  const blocks: any[] = data.content || [];
+  const text = blocks
+    .filter((b) => b?.type === "text")
+    .map((b) => b.text || "")
+    .join("")
+    .trim();
+  if (!text) {
+    throw new Error(`empty answer from Claude (stop_reason=${data.stop_reason}, blocks=${blocks.map((b) => b?.type).join(",") || "none"})`);
+  }
   return text;
 }
 
