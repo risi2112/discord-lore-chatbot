@@ -1,6 +1,6 @@
 import { answer } from "./answer";
 import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, NOT_FOUND_COLOR, campaignForChannel, playerColor } from "./config";
-import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
+import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, json, postAnswerWithPing, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
 import { loadProgress, syncCampaign } from "./sync";
@@ -121,7 +121,7 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
           };
           log.answer = String(err instanceof Error ? err.message : err);
         }
-        await editOriginal(env.DISCORD_APPLICATION_ID, interaction.token, { embeds: [embed] });
+        await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, userId, [embed]);
         if (env.LOG_DATA_SOURCE && env.NOTION_TOKEN) {
           await logQuestion(env.NOTION_TOKEN, env.LOG_DATA_SOURCE, {
             question,

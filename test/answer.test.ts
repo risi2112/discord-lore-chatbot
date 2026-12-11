@@ -116,7 +116,7 @@ test("/ask in an unlinked channel tells you the channel ID privately", async () 
   assert.match(body.data.content, /999/);
 });
 
-test("/ask in a linked channel defers, then edits in the answer", async () => {
+test("/ask in a linked channel defers, then posts the answer with a ping", async () => {
   c.channelIds.push("123");
   try {
     const { env } = makeEnv(async () => ({ response: "TITLE: Davian's delivery log\nOn the desk in Davian's room.\nSOURCES: Session 20: Just a Druid" }));
@@ -129,10 +129,15 @@ test("/ask in a linked channel defers, then edits in the answer", async () => {
     });
     let edited: any;
     let logged: any;
+    let deletedPlaceholder = false;
     const m = mockFetch((url, init) => {
-      if (url === "https://discord.com/api/v10/webhooks/app/tok/messages/@original" && init.method === "PATCH") {
+      if (url === "https://discord.com/api/v10/webhooks/app/tok" && init.method === "POST") {
         edited = JSON.parse(String(init.body));
-        return new Response(null, { status: 200 });
+        return jsonRes({ id: "m" });
+      }
+      if (url === "https://discord.com/api/v10/webhooks/app/tok/messages/@original" && init.method === "DELETE") {
+        deletedPlaceholder = true;
+        return new Response(null, { status: 204 });
       }
       if (url === "https://api.notion.com/v1/pages" && init.method === "POST") {
         logged = JSON.parse(String(init.body));
@@ -157,7 +162,9 @@ test("/ask in a linked channel defers, then edits in the answer", async () => {
     );
     assert.equal(card.footer, undefined);
     assert.equal(card.color, playerColor("4242"));
-    assert.deepEqual(edited.allowed_mentions, { parse: [] });
+    assert.equal(edited.content, "<@4242>");
+    assert.deepEqual(edited.allowed_mentions, { users: ["4242"] });
+    assert.ok(deletedPlaceholder);
     assert.equal(logged.parent.data_source_id, "log-ds");
     assert.equal(logged.properties.Question.title[0].text.content, "Where was the log?");
     assert.equal(logged.properties.Campaign.select.name, "CoS 2");

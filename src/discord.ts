@@ -55,6 +55,31 @@ export async function editOriginal(applicationId: string, token: string, message
   if (!res.ok) console.error("Discord edit failed", res.status, await res.text());
 }
 
+// Edits never notify anyone, so the finished answer goes out as a new message that
+// @mentions the asker (a real ping), and the "thinking..." placeholder is removed.
+// If the new message can't be sent, the placeholder is edited instead.
+export async function postAnswerWithPing(
+  applicationId: string,
+  token: string,
+  userId: string | undefined,
+  embeds: Embed[],
+): Promise<void> {
+  if (userId) {
+    const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: `<@${userId}>`, embeds, allowed_mentions: { users: [userId] } }),
+    });
+    if (res.ok) {
+      const del = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
+      if (!del.ok) console.error("Discord delete placeholder failed", del.status, await del.text());
+      return;
+    }
+    console.error("Discord follow-up failed", res.status, await res.text());
+  }
+  await editOriginal(applicationId, token, { embeds });
+}
+
 // Three names for the same command, so players find it however they type.
 export const COMMAND_NAMES = ["ask", "q", "helper"] as const;
 
