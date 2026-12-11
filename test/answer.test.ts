@@ -131,7 +131,7 @@ test("/ask in a linked channel defers, then edits in the answer", async () => {
 });
 
 test("admin links need the key", async () => {
-  const res = await worker.fetch(new Request("https://bot.example/admin/sync?key=wrong"), { ADMIN_KEY: "right" } as any, ctxStub().ctx);
+  const res = await worker.fetch(new Request("https://bot.example/admin/sync?key=wrong"), { ADMIN_KEY: "right", LORE: new FakeKV() } as any, ctxStub().ctx);
   assert.equal(res.status, 404);
 });
 

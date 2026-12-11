@@ -101,6 +101,8 @@ export default {
       if (url.pathname === "/admin/sync") return json(await syncAll(env));
     }
 
+    // Visiting the bot's address registers /ask right away if it isn't yet.
+    ctx.waitUntil(ensureCommands(env).catch((err) => console.error("register failed", err)));
     return new Response("Arri Helper is running.", { status: 200 });
   },
 
