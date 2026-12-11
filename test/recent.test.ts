@@ -135,3 +135,20 @@ test("threads stop at 5 follow-up answers", async () => {
     c.channelIds.pop();
   }
 });
+
+test("an earlier answer saved without its card gets a fresh answer instead of an empty pointer", async () => {
+  c.channelIds.push("123");
+  try {
+    const { env, kv } = baseEnv();
+    const posts = discordMock();
+    kv.store.set(
+      "recent:123",
+      JSON.stringify([{ key: "who is ireena", messageId: "old", channelId: "123", convId: "c0", at: Date.now(), stamp: "1:2026-12-01" }]),
+    );
+    const res = await ask(env, "Who is Ireena?");
+    assert.match(res.data.content, /Checking the journal/);
+    assert.equal(posts.length, 1);
+  } finally {
+    c.channelIds.pop();
+  }
+});

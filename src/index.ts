@@ -221,16 +221,17 @@ async function handleCommand(interaction: any, env: Env, ctx: ExecutionContext):
     const context = await env.LORE.get<CampaignContext>(`context:${campaign.id}`, "json").catch(() => null);
     stamp = await journalStamp(env, campaign);
     const earlier = await findRecentAnswer(env, where.channelId, question, context?.people, stamp).catch(() => undefined);
-    if (earlier) {
+    // Only answers saved with their card can be shown again; older ones just get a fresh answer.
+    if (earlier?.embed) {
       // Show the same card again, privately, with its Follow up button (the thread hangs off the original).
-      const card = earlier.embed ? [{ ...(earlier.embed as Embed), thumbnail: undefined }] : undefined;
+      const card = [{ ...(earlier.embed as Embed), thumbnail: undefined }];
       return json({
         type: ResponseType.MESSAGE,
         data: {
           flags: EPHEMERAL,
           content: `This was asked earlier today (${answerLink(earlier)}). Here's the answer:`,
           embeds: card,
-          components: card ? followUpButton(earlier.convId) : undefined,
+          components: followUpButton(earlier.convId),
           allowed_mentions: { parse: [] },
         },
       });
