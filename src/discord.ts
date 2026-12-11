@@ -1,0 +1,69 @@
+// Discord request checks, replies and command registration.
+
+const DISCORD_API = "https://discord.com/api/v10";
+
+export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2 } as const;
+export const ResponseType = { PONG: 1, MESSAGE: 4, DEFERRED_MESSAGE: 5 } as const;
+export const EPHEMERAL = 1 << 6;
+
+export function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.trim();
+  if (clean.length % 2 || /[^0-9a-f]/i.test(clean)) throw new Error("bad hex");
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+// Discord signs every request; reject anything that doesn't verify.
+export async function verifyDiscordRequest(publicKeyHex: string, signatureHex: string | null, timestamp: string | null, body: string): Promise<boolean> {
+  if (!signatureHex || !timestamp) return false;
+  try {
+    const key = await crypto.subtle.importKey("raw", hexToBytes(publicKeyHex), { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, hexToBytes(signatureHex), new TextEncoder().encode(timestamp + body));
+  } catch {
+    return false;
+  }
+}
+
+export function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+}
+
+export function clip(text: string, max = 2000): string {
+  return text.length <= max ? text : text.slice(0, max - 1) + "…";
+}
+
+export async function editOriginal(applicationId: string, token: string, content: string): Promise<void> {
+  const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ content: clip(content), allowed_mentions: { parse: [] } }),
+  });
+  if (!res.ok) console.error("Discord edit failed", res.status, await res.text());
+}
+
+export const COMMANDS = [
+  {
+    name: "ask",
+    description: "Ask the lore keeper about your campaign",
+    type: 1,
+    dm_permission: false,
+    options: [
+      {
+        type: 3, // string
+        name: "question",
+        description: "What do you want to know?",
+        required: true,
+        max_length: 300,
+      },
+    ],
+  },
+];
+
+export async function registerCommands(applicationId: string, botToken: string): Promise<Response> {
+  return fetch(`${DISCORD_API}/applications/${applicationId}/commands`, {
+    method: "PUT",
+    headers: { Authorization: `Bot ${botToken}`, "content-type": "application/json" },
+    body: JSON.stringify(COMMANDS),
+  });
+}

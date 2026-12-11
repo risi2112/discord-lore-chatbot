@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "arri-helper",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+
+  // Workers AI (writes the answers on the free allowance)
+  "ai": { "binding": "AI" },
+
+  // One AI Search instance per campaign. Create the instance in the Cloudflare
+  // dashboard first, with this exact name, then deploy.
+  "ai_search": [
+    { "binding": "SEARCH_COS2", "instance_name": "cos2-lore" }
+  ],
+
+  // Small key-value store for sync progress and the session/wiki index.
+  // Create a KV namespace in the dashboard and paste its ID here.
+  "kv_namespaces": [
+    { "binding": "LORE", "id": "PASTE_KV_NAMESPACE_ID_HERE" }
+  ],
+
+  // Check Notion for new or edited pages every 10 minutes.
+  "triggers": { "crons": ["*/10 * * * *"] },
+
+  "vars": {
+    // "workers-ai" = free model first, Claude only as backup. "claude" = always Claude.
+    "ANSWER_MODEL": "workers-ai",
+    "WORKERS_AI_MODEL": "@cf/openai/gpt-oss-120b",
+    "CLAUDE_MODEL": "claude-haiku-5-5",
+    // Pages indexed per run. Lower it if the logs show "exceeded CPU".
+    "MAX_PAGES_PER_SYNC": "5"
+  },
+
+  "observability": { "enabled": true }
+}

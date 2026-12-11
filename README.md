@@ -1,0 +1,137 @@
+# Arri Helper
+
+A Discord lore keeper for your campaigns. Players type `/ask` in their table's channel. The bot looks through that table's session recaps and player wiki in Notion, then posts an answer with the session it came from.
+
+- Runs on Cloudflare, so it works whenever players need it, whether or not your laptop is on.
+- Answers come from a free Workers AI model. Claude takes over only if that fails (optional).
+- It only reads the Notion databases you share with it. Anything in those databases is fair game for players, so never put GM-only notes there.
+
+**Starting table:** CoS 2 (Thursday). It reads two databases: **CoS Journals 2** (the recaps) and **CoS 2 Campaign Wiki** (NPCs, items, locations, quests, players).
+
+---
+
+## Setup checklist
+
+Plan on about an hour. Do the steps in order: later steps need values from earlier ones. Keep a scratch note open for the values marked 📋.
+
+### 1. Discord app
+
+1. Go to <https://discord.com/developers/applications>. Open your existing **Arri Helper** app, or create one with **New Application**.
+2. On **General Information**, copy 📋 **Application ID** and 📋 **Public Key**.
+3. On **Bot**, click **Reset Token** and copy 📋 **Bot Token**. Discord shows it only once.
+4. On **Installation**, under Guild Install, make sure the scopes include `applications.commands` and `bot`. Open the install link and add the app to **Arri's D&D Universe**.
+
+Leave this tab open. You'll come back in step 5.
+
+### 2. Notion connection (read-only)
+
+1. Go to <https://www.notion.so/profile/integrations> and click **New integration**.
+   - Name: `Arri Helper`. Type: Internal. Choose your workspace.
+   - Under **Capabilities**, keep only **Read content**.
+2. Copy 📋 **Internal Integration Secret**.
+3. Share the two databases with it, and nothing else:
+   - Open **CoS Journals 2** → `•••` menu → **Connections** → add **Arri Helper**.
+   - Open **CoS 2 Player Wiki → Source Databases → CoS 2 Campaign Wiki** → `•••` → **Connections** → add **Arri Helper**.
+
+   Don't connect the parent **CoS 2** or **TTRPG** pages. Connecting a page shares everything under it.
+
+### 3. Claude backup (optional, recommended)
+
+At <https://console.anthropic.com>, create an API key, copy 📋 **Anthropic API Key**, and add a few dollars of credit. If you skip this, a night that runs past the free allowance gets "try again later" instead of an answer.
+
+### 4. Cloudflare
+
+All of this happens in the same Cloudflare account as arridnd.com.
+
+1. **Search index:** In the sidebar, open **AI Search** (under AI) and create an instance named exactly `cos2-lore`. When it asks for a data source, choose the built-in storage / upload option. Don't pick a website or bucket, because the bot fills it itself.
+2. **Storage:** Open **Storage & Databases → Workers KV** and create a namespace named `arri-helper-lore`. Copy 📋 its **ID**.
+3. **Paste the KV ID:** In this GitHub repo, open `wrangler.jsonc` and click the pencil icon. Replace `PASTE_KV_NAMESPACE_ID_HERE` with the ID and commit.
+4. **Create the Worker from GitHub:** Open **Workers & Pages → Create → Import a repository**. Connect GitHub if asked, pick `arri-helper`, keep the default deploy command, and deploy.
+5. **Add the secrets:** Open the Worker → **Settings → Variables and Secrets**. Add each of these as type **Secret**:
+
+   | Name | Value |
+   |---|---|
+   | `DISCORD_PUBLIC_KEY` | 📋 Public Key |
+   | `DISCORD_APPLICATION_ID` | 📋 Application ID |
+   | `DISCORD_BOT_TOKEN` | 📋 Bot Token |
+   | `NOTION_TOKEN` | 📋 Internal Integration Secret |
+   | `ADMIN_KEY` | Make up a long random password. It protects the admin links below. |
+   | `ANTHROPIC_API_KEY` | 📋 Anthropic API Key (optional) |
+
+6. Copy 📋 the Worker's address from its overview page. It looks like `https://arri-helper.<something>.workers.dev`.
+
+### 5. Connect Discord to the Worker
+
+Back in the Discord Developer Portal → **General Information**, paste the Worker address into **Interactions Endpoint URL** and save. Discord sends a test request. If saving fails, the `DISCORD_PUBLIC_KEY` secret is missing or wrong.
+
+### 6. Register `/ask`
+
+Open this in your browser, using your Worker address and admin password:
+
+```
+https://arri-helper.<something>.workers.dev/admin/register?key=YOUR_ADMIN_KEY
+```
+
+It should say "The /ask command is registered."
+
+### 7. Load the notes
+
+The bot checks Notion every 10 minutes and indexes 5 changed pages per check. CoS 2 has about 134 pages (20 recaps and about 114 wiki entries), so the first full load takes a few hours on its own.
+
+To speed it up, open this link repeatedly. Each visit indexes another batch and shows what's left:
+
+```
+https://arri-helper.<something>.workers.dev/admin/sync?key=YOUR_ADMIN_KEY
+```
+
+When `remaining` reaches 0 for `cos2`, everything is loaded. From then on, new recaps and wiki edits show up within about 10 minutes.
+
+### 8. Link the CoS 2 channel
+
+1. Create the channel, for example `#ask-the-journal`, with the same permissions as your other CoS 2 channels.
+2. Type `/ask test` there. The bot replies privately: "This channel isn't linked to a campaign yet. Channel ID: `1234…`".
+3. In GitHub, edit `src/config.ts`. Under the `cos2` entry, replace `// "PASTE_CHANNEL_ID_HERE",` with `"1234…",` and commit. Cloudflare redeploys on its own within a minute or two.
+4. Optional: **Server Settings → Integrations → Arri Helper → /ask** lets you allow the command only in that channel.
+
+### 9. Try it
+
+Ask a few things you know the answers to:
+
+- `/ask what was in Davian's delivery log?`
+- `/ask who is Ireena?`
+- `/ask what quests are we on?`
+- `/ask what's Strahd's weakness?` It should say this isn't in the recaps and not make something up.
+
+---
+
+## Settings you might change
+
+All of these are in `wrangler.jsonc` under `vars`. Edit, commit, and Cloudflare redeploys.
+
+- `ANSWER_MODEL`: `"workers-ai"` (free model, Claude as backup) or `"claude"` (always Claude, about a cent or less per question).
+- `WORKERS_AI_MODEL`: which free model answers. Default `@cf/openai/gpt-oss-120b`.
+- `MAX_PAGES_PER_SYNC`: pages indexed per check. Lower it if the Worker's logs show "exceeded CPU".
+
+The bot's personality is `PERSONA` in `src/config.ts`.
+
+## Adding another table
+
+1. Create another AI Search instance (for example `toa-lore`). Add a line for it to `ai_search` in `wrangler.jsonc` with a new binding name (for example `SEARCH_TOA`).
+2. Add an entry to `CAMPAIGNS` in `src/config.ts` with that binding name and the table's Notion data source IDs.
+3. Share that table's journal and wiki databases with the Notion integration.
+4. Link its channel the same way as step 8.
+
+Each table gets its own index, so one table's answers can never pull from another table's notes.
+
+## When something's off
+
+- **The bot says "thinking…" and never answers:** Open the Worker → **Logs** in Cloudflare and look at the latest request.
+- **Answers miss recent events:** Open `/admin/sync?key=…` to see whether anything is still waiting to be indexed.
+- **A confidently wrong answer:** Switch `ANSWER_MODEL` to `"claude"`.
+
+## For developers
+
+- `src/index.ts`: Discord endpoint, admin links, scheduled sync
+- `src/answer.ts`: search, prompt, and model calls
+- `src/sync.ts` and `src/notion.ts`: Notion to AI Search indexing
+- `npm test` runs the tests. `npm run typecheck` checks types.
