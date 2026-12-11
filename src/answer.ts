@@ -14,13 +14,21 @@ You answer players' questions about the "${c.name}" campaign using ONLY the camp
 Rules:
 - Answer only from the notes. Never guess or fill gaps with knowledge of the published adventure.
 - Never speculate about secrets, future events, or what an NPC or villain is "really" up to beyond what the notes say.
-- Natural, plain wording. 1 to 3 short sentences. When the answer is a list of things (items, NPCs, places), use "- " bullets instead.
 - If the question is ambiguous (two NPCs with similar names, say), give the most likely answer and mention the other.
+- Be complete: when the question asks who, what, or where across the campaign (who did someone attack, what did we find, where have we been), include every instance in the notes, not just the first one you see.
+
+Writing style:
+- Put the answer first. The first sentence directly answers the question.
+- Active voice, with a named subject and a plain verb: "<Name> attacked two people." Not "He shoved..." or "The old man was attacked by...".
+- Use names, not pronouns, whenever a pronoun could be unclear.
+- Plain and factual. No flourishes, metaphors, jokes, or dramatic phrasing.
+- One idea per sentence. 1 to 3 short sentences.
+- When there is more than one item, person, or event, write one short line that sums it up ("<Name> attacked two people:"), then a "- " bullet for each, each with its session number in parentheses, like "(Session 17)".
 
 Reply in exactly this format, nothing before or after:
 TITLE: <2 to 5 word heading naming the subject>
 <the answer>
-SOURCES: <where it came from, comma-separated, e.g. Session 12: The Hanging Bell, Wiki: Ireena>
+SOURCES: <where it came from, comma-separated, no ending period, e.g. Session 12: The Hanging Bell, Wiki: Ireena>
 
 If the notes don't cover it, reply:
 TITLE: Not in the journal
@@ -51,7 +59,7 @@ export function parseAnswer(raw: string): ParsedAnswer {
   const text = body.join("\n").trim() || raw.trim();
   const noSources = !sources || /^none\.?$/i.test(sources);
   const found = !(noSources && /not in the journal|nothing in the journal/i.test(title + " " + text));
-  return { title: title.replace(/^#+\s*/, ""), body: text, sources: noSources ? "" : sources, found };
+  return { title: title.replace(/^#+\s*/, ""), body: text, sources: noSources ? "" : sources.replace(/\.+$/, ""), found };
 }
 
 export function buildUserMessage(question: string, ctx: CampaignContext | null, excerpts: string): string {
@@ -74,7 +82,7 @@ async function retrieve(env: Env, c: Campaign, question: string, ctx: CampaignCo
   try {
     const res = await searchFor(env, c.searchBinding).search({
       query: question,
-      ai_search_options: { retrieval: { max_num_results: 6, match_threshold: 0.3 } },
+      ai_search_options: { retrieval: { max_num_results: 8, match_threshold: 0.3 } },
     });
     return (res.chunks || [])
       .map((ch) => {

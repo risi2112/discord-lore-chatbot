@@ -3,7 +3,7 @@ import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, NOT_FOUND_COLOR, campaignForC
 import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
-import { syncCampaign } from "./sync";
+import { loadProgress, syncCampaign } from "./sync";
 
 function adminOk(req: Request, env: Env): boolean {
   const key = new URL(req.url).searchParams.get("key");
@@ -82,13 +82,15 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
         let embed: Embed;
         let log = { answer: "", sources: "", answeredBy: "Failed" };
         try {
-          const a = await answer(env, campaign, question);
+          const [a, progress] = await Promise.all([answer(env, campaign, question), loadProgress(env, campaign).catch(() => null)]);
+          const loading =
+            progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
           embed = {
             author,
             title: clip(a.title || "From the party journal", 256),
             description: clip(a.body, 4000),
             color: playerColor(userId),
-            footer: { text: clip(a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki", 2000) },
+            footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
           };
           if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
           log = { answer: a.body, sources: a.sources, answeredBy: a.model };

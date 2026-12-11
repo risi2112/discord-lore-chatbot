@@ -84,7 +84,7 @@ It should say "The /ask command is registered."
 
 ### 7. Load the notes
 
-The bot checks Notion every 10 minutes and indexes 5 changed pages per check. CoS 2 has about 134 pages (20 recaps and about 114 wiki entries), so the first full load takes a few hours on its own.
+The bot checks Notion every 5 minutes and indexes 5 changed pages per check. CoS 2 has about 134 pages (20 recaps and about 114 wiki entries), so the first full load takes about two hours on its own; cards show "Journal still loading" until it finishes.
 
 To speed it up, open this link repeatedly. Each visit indexes another batch and shows what's left:
 
@@ -92,7 +92,7 @@ To speed it up, open this link repeatedly. Each visit indexes another batch and 
 https://arri-helper.<something>.workers.dev/admin/sync?key=YOUR_ADMIN_KEY
 ```
 
-When `remaining` reaches 0 for `cos2`, everything is loaded. From then on, new recaps and wiki edits show up within about 10 minutes.
+When `remaining` reaches 0 for `cos2`, everything is loaded. From then on, new recaps and wiki edits show up within about 5 minutes.
 
 ### 8. Link the CoS 2 channel
 

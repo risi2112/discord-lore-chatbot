@@ -17,6 +17,14 @@ interface PageState {
 
 interface SyncState {
   pages: Record<string, PageState>;
+  total?: number; // pages in Notion at the last sync
+}
+
+// How much of the campaign is loaded, for the "still loading" note on cards.
+export async function loadProgress(env: Env, c: Campaign): Promise<{ loaded: number; total: number } | null> {
+  const state = await env.LORE.get<SyncState>(`state:${c.id}`, "json");
+  if (!state?.total) return null;
+  return { loaded: Object.keys(state.pages).length, total: state.total };
 }
 
 // Small always-included context: who/what exists and which session is which.
@@ -93,6 +101,10 @@ export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: nu
     ...wiki.map((row) => ({ kind: "wiki" as Kind, row })),
   ];
   const live = new Set(entries.map((e) => e.row.id));
+  if (state.total !== entries.length) {
+    state.total = entries.length;
+    dirty = true;
+  }
 
   // Pages deleted from Notion: drop them from the index.
   let removed = 0;
