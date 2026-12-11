@@ -451,7 +451,7 @@ export default {
         await ensureBranding(env).catch((err) => console.error("branding failed", err));
         // Trivia first: posting an approved draft or a pre-game ping can't wait for the sync.
         const triviaCalls = await triviaTick(env).catch((err) => {
-          console.error("trivia failed", err);
+          console.error("trivia failed", err instanceof Error ? err.message : String(err));
           return 1;
         });
         const results = await syncAll(env, new Date(event.scheduledTime).getUTCMinutes(), undefined, triviaCalls);

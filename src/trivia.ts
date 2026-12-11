@@ -16,6 +16,9 @@ import { EPHEMERAL, ResponseType, clip, json, startThread } from "./discord";
 import type { Env } from "./env";
 import { propValue, richText } from "./notion";
 
+// Cloudflare's log view drops an Error's message, so log it as text.
+const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 const NOTION_API = "https://api.notion.com/v1";
 const NOTION_VERSION = "2025-09-03";
 const DISCORD_API = "https://discord.com/api/v10";
@@ -291,7 +294,7 @@ async function postDraft(env: Env, page: any): Promise<number> {
       allowed_mentions: { parse: [] },
     });
   } catch (err) {
-    console.error("trivia post failed", err);
+    console.error("trivia post failed", why(err));
     return fail("Failed", "Couldn't post in the game channel. Lore Master may be missing permission to send messages there.");
   }
   game.messageId = posted.id;
@@ -301,7 +304,7 @@ async function postDraft(env: Env, page: any): Promise<number> {
   try {
     game.threadId = await startThread(env.DISCORD_BOT_TOKEN, game.channelId, game.messageId, `${dateLabel(row.start, { weekday: "long" })} game night`);
   } catch (err) {
-    console.error("trivia thread failed", err); // the pre-game step tries again
+    console.error("trivia thread failed", why(err)); // the pre-game step tries again
   }
 
   const url = `https://discord.com/channels/${posted.guild_id ?? campaign.guildId ?? "@me"}/${game.channelId}/${game.messageId}`;
@@ -335,7 +338,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
     try {
       calls += await postDraft(env, page);
     } catch (err) {
-      console.error("trivia draft failed", err);
+      console.error("trivia draft failed", why(err));
     }
   }
 
@@ -381,7 +384,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
         await saveGame(env, g);
       }
     } catch (err) {
-      console.error("trivia game step failed", id, err);
+      console.error("trivia game step failed", id, why(err));
     }
   }
   if (keep.length !== open.length) await setOpen(env, keep);
@@ -437,7 +440,7 @@ async function afterWin(env: Env, g: Game, campaign: Campaign, userId: string, n
     await discord(env, `/channels/${g.threadId}/messages`, "POST", {
       content: `<@${userId}> earned a d6 🎲`,
       allowed_mentions: { parse: [] },
-    }).catch((err) => console.error("trivia thread note failed", err));
+    }).catch((err) => console.error("trivia thread note failed", why(err)));
   }
   try {
     const pageId = await findCharacterPage(env, campaign, userId, names);
@@ -451,7 +454,7 @@ async function afterWin(env: Env, g: Game, campaign: Campaign, userId: string, n
     await saveD6s(env, campaign.id, userId, d6s);
     if (d.used) await setCheckbox(env, blockId, true); // marked used before the checkbox existed
   } catch (err) {
-    console.error("trivia checkbox failed", err);
+    console.error("trivia checkbox failed", why(err));
   }
 }
 
@@ -514,7 +517,7 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
       d.used = !d.used;
       d.usedAt = d.used ? Date.now() : undefined;
       await saveD6s(env, a, who.userId, d6s);
-      if (d.blockId) ctx.waitUntil(setCheckbox(env, d.blockId, d.used).catch((err) => console.error("trivia checkbox update failed", err)));
+      if (d.blockId) ctx.waitUntil(setCheckbox(env, d.blockId, d.used).catch((err) => console.error("trivia checkbox update failed", why(err))));
     }
     return json({ type: ResponseType.UPDATE_MESSAGE, data: d6Card(a, d6s) });
   }
