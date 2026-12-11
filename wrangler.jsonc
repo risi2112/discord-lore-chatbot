@@ -22,8 +22,9 @@
     { "binding": "LORE", "id": "fa3be444d09242499d4289b85fea2073" }
   ],
 
-  // Check Notion for new or edited pages every 5 minutes.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // Runs every minute: loads 5 pages a minute while a campaign has a backlog,
+  // then checks Notion for new or edited pages every 5 minutes.
+  "triggers": { "crons": ["* * * * *"] },
 
   "vars": {
     // Discord app "Arri Helper". These two are public values, not secrets.

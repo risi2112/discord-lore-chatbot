@@ -127,3 +127,31 @@ test("sync pauses cleanly at the request cap and resumes", async () => {
   const r2 = await syncCampaign(env, campaign);
   assert.ok(r2.indexed > 0);
 });
+
+test("the every-minute schedule skips caught-up campaigns except every 5th minute", async () => {
+  const worker = (await import("../src/index")).default;
+  const { CAMPAIGNS } = await import("../src/config");
+  const kv = new FakeKV();
+  kv.store.set("commands-version", "3");
+  kv.store.set("branding-version", "999");
+  const id = CAMPAIGNS[0].id;
+  kv.store.set(`state:${id}`, JSON.stringify({ total: 1, pages: { p1: { edited: "e", v: 2 } } }));
+  let notionCalls = 0;
+  const m = mockFetch((url) => {
+    if (url.startsWith("https://api.notion.com/")) {
+      notionCalls++;
+      return jsonRes({ results: [], has_more: false });
+    }
+  });
+  restore = m.restore;
+  const env: any = { LORE: kv, NOTION_TOKEN: "t", [CAMPAIGNS[0].searchBinding]: new FakeSearch() };
+  const run = async (minute: number) => {
+    const pending: Promise<unknown>[] = [];
+    await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 11, 18, minute), cron: "* * * * *" } as any, env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as any);
+    await Promise.all(pending);
+  };
+  await run(1);
+  assert.equal(notionCalls, 0);
+  await run(5);
+  assert.ok(notionCalls > 0);
+});

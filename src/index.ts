@@ -5,6 +5,10 @@ import { logQuestion } from "./notion";
 import type { Env } from "./env";
 import { loadProgress, syncCampaign } from "./sync";
 
+// The schedule fires every minute. A campaign with pages still to load syncs
+// every time; one that is caught up only checks Notion every 5th minute.
+const CAUGHT_UP_EVERY_MINUTES = 5;
+
 function adminOk(req: Request, env: Env): boolean {
   const key = new URL(req.url).searchParams.get("key");
   return !!env.ADMIN_KEY && key === env.ADMIN_KEY;
@@ -33,10 +37,14 @@ export async function ensureBranding(env: Env): Promise<void> {
   else await env.LORE.put("branding-version", BRANDING_VERSION);
 }
 
-async function syncAll(env: Env) {
+async function syncAll(env: Env, minute?: number) {
   const results: Record<string, unknown> = {};
   for (const c of CAMPAIGNS) {
     try {
+      if (minute !== undefined && minute % CAUGHT_UP_EVERY_MINUTES !== 0) {
+        const p = await loadProgress(env, c);
+        if (p && p.loaded >= p.total) continue; // caught up; wait for the next 5th minute
+      }
       results[c.id] = await syncCampaign(env, c);
     } catch (err) {
       results[c.id] = { error: String(err instanceof Error ? err.message : err) };
@@ -159,12 +167,13 @@ export default {
     return new Response("Arri Helper is running.", { status: 200 });
   },
 
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(
       (async () => {
         await ensureCommands(env);
         await ensureBranding(env).catch((err) => console.error("branding failed", err));
-        console.log("sync", JSON.stringify(await syncAll(env)));
+        const results = await syncAll(env, new Date(event.scheduledTime).getUTCMinutes());
+        if (Object.keys(results).length) console.log("sync", JSON.stringify(results));
       })(),
     );
   },

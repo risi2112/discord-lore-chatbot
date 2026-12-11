@@ -84,7 +84,7 @@ It should say "The /ask command is registered."
 
 ### 7. Load the notes
 
-The bot checks Notion every 5 minutes and indexes 5 changed pages per check. CoS 2 has about 134 pages (20 recaps and about 114 wiki entries), so the first full load takes about two hours on its own; cards show "Journal still loading" until it finishes.
+While a campaign has pages left to load, the bot loads 5 pages every minute. CoS 2 has about 134 pages (20 recaps and about 114 wiki entries), so the first full load takes about 25 minutes; cards show "Journal still loading" until it finishes. After that it checks Notion every 5 minutes.
 
 To speed it up, open this link repeatedly. Each visit indexes another batch and shows what's left:
 
