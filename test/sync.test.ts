@@ -134,8 +134,7 @@ test("the every-minute schedule skips caught-up campaigns except every 5th minut
   const kv = new FakeKV();
   kv.store.set("commands-version", "3");
   kv.store.set("branding-version", "999");
-  const id = CAMPAIGNS[0].id;
-  kv.store.set(`state:${id}`, JSON.stringify({ total: 1, pages: { p1: { edited: "e", v: 2 } } }));
+  for (const c of CAMPAIGNS) kv.store.set(`state:${c.id}`, JSON.stringify({ total: 1, pages: { p1: { edited: "e", v: 2 } } }));
   let notionCalls = 0;
   const m = mockFetch((url) => {
     if (url.startsWith("https://api.notion.com/")) {
@@ -144,7 +143,7 @@ test("the every-minute schedule skips caught-up campaigns except every 5th minut
     }
   });
   restore = m.restore;
-  const env: any = { LORE: kv, NOTION_TOKEN: "t", [CAMPAIGNS[0].searchBinding]: new FakeSearch() };
+  const env: any = { LORE: kv, NOTION_TOKEN: "t", ...Object.fromEntries(CAMPAIGNS.map((c) => [c.searchBinding, new FakeSearch()])) };
   const run = async (minute: number) => {
     const pending: Promise<unknown>[] = [];
     await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 11, 18, minute), cron: "* * * * *" } as any, env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as any);
@@ -154,4 +153,30 @@ test("the every-minute schedule skips caught-up campaigns except every 5th minut
   assert.equal(notionCalls, 0);
   await run(5);
   assert.ok(notionCalls > 0);
+});
+
+test("one run shares a request budget: campaigns still loading go first, in turns", async () => {
+  const worker = (await import("../src/index")).default;
+  const { CAMPAIGNS } = await import("../src/config");
+  const kv = new FakeKV();
+  kv.store.set("commands-version", "3");
+  kv.store.set("branding-version", "999");
+  // cos2 is caught up; the others have never loaded.
+  kv.store.set(`state:cos2`, JSON.stringify({ total: 1, pages: { p1: { edited: "e", v: 2 } } }));
+  const queried: string[] = [];
+  const m = mockFetch((url, init) => {
+    if (url.includes("/data_sources/")) {
+      queried.push(url.split("/data_sources/")[1].split("/")[0]);
+      return jsonRes({ results: [], has_more: false });
+    }
+  });
+  restore = m.restore;
+  const env: any = { LORE: kv, NOTION_TOKEN: "t", ...Object.fromEntries(CAMPAIGNS.map((c) => [c.searchBinding, new FakeSearch()])) };
+  const pending: Promise<unknown>[] = [];
+  await worker.scheduled({ scheduledTime: Date.UTC(2026, 11, 11, 18, 1), cron: "* * * * *" } as any, env, { waitUntil: (p: Promise<unknown>) => pending.push(p) } as any);
+  await Promise.all(pending);
+  const cos2 = CAMPAIGNS.find((c) => c.id === "cos2")!;
+  assert.ok(!queried.includes(cos2.journalsDataSource), "caught-up campaign waits for the 5th minute");
+  const others = CAMPAIGNS.filter((c) => c.id !== "cos2").map((c) => c.journalsDataSource);
+  assert.ok(others.some((id) => queried.includes(id)), "a loading campaign syncs");
 });

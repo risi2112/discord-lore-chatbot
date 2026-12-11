@@ -23,7 +23,7 @@ import {
   type Upload,
 } from "./discord";
 import { fetchPicture, personAskedAbout } from "./portrait";
-import { logQuestion } from "./notion";
+import { Budget, logQuestion } from "./notion";
 import type { Env } from "./env";
 import { loadProgress, syncCampaign, type CampaignContext } from "./sync";
 
@@ -59,15 +59,31 @@ export async function ensureBranding(env: Env): Promise<void> {
   else await env.LORE.put("branding-version", BRANDING_VERSION);
 }
 
-async function syncAll(env: Env, minute?: number) {
+// One run shares a single request budget across campaigns (the free plan allows
+// 50 outside requests per run). Campaigns with pages still to load go first, taking
+// turns by minute; caught-up campaigns are checked for edits every 5th minute.
+async function syncAll(env: Env, minute?: number, only?: string) {
   const results: Record<string, unknown> = {};
-  for (const c of CAMPAIGNS) {
+  const budget = new Budget(45);
+  let pagesLeft = Math.max(1, Number(env.MAX_PAGES_PER_SYNC || 5));
+  const campaigns = only ? CAMPAIGNS.filter((c) => c.id === only) : CAMPAIGNS;
+
+  const loading: Campaign[] = [];
+  const caughtUp: Campaign[] = [];
+  for (const c of campaigns) {
+    const p = await loadProgress(env, c).catch(() => null);
+    (p && p.loaded >= p.total ? caughtUp : loading).push(c);
+  }
+  const turn = minute ?? 0;
+  const rotate = <T>(list: T[]) => (list.length ? [...list.slice(turn % list.length), ...list.slice(0, turn % list.length)] : list);
+  const order = [...rotate(loading), ...(minute === undefined || minute % CAUGHT_UP_EVERY_MINUTES === 0 ? caughtUp : [])];
+
+  for (const c of order) {
+    if (pagesLeft <= 0 || budget.used >= budget.limit - 4) break;
     try {
-      if (minute !== undefined && minute % CAUGHT_UP_EVERY_MINUTES !== 0) {
-        const p = await loadProgress(env, c);
-        if (p && p.loaded >= p.total) continue; // caught up; wait for the next 5th minute
-      }
-      results[c.id] = await syncCampaign(env, c);
+      const r = await syncCampaign(env, c, { budget, limit: pagesLeft });
+      pagesLeft -= r.indexed;
+      results[c.id] = r;
     } catch (err) {
       results[c.id] = { error: String(err instanceof Error ? err.message : err) };
     }
@@ -335,7 +351,7 @@ export default {
           status: res.ok ? 200 : 500,
         });
       }
-      if (url.pathname === "/admin/sync") return json(await syncAll(env));
+      if (url.pathname === "/admin/sync") return json(await syncAll(env, undefined, url.searchParams.get("campaign") || undefined));
     }
 
     // Visiting the bot's address registers /ask right away if it isn't yet.

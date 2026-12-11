@@ -93,9 +93,14 @@ export function documentText(kind: Kind, row: Row, body: string): string {
   return [...head.filter(Boolean), "", body].join("\n").trim();
 }
 
-export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: number; removed: number; remaining: number; note?: string }> {
-  const limit = Math.max(1, Number(env.MAX_PAGES_PER_SYNC || 5));
-  const budget = new Budget(45); // stay under the 50-request free-plan cap
+export async function syncCampaign(
+  env: Env,
+  c: Campaign,
+  opts: { budget?: Budget; limit?: number } = {},
+): Promise<{ indexed: number; removed: number; remaining: number; note?: string }> {
+  const limit = opts.limit ?? Math.max(1, Number(env.MAX_PAGES_PER_SYNC || 5));
+  // Shared across campaigns in one run, to stay under the 50-request free-plan cap.
+  const budget = opts.budget ?? new Budget(45);
   const search = searchFor(env, c.searchBinding);
 
   const journals = await queryAll(env.NOTION_TOKEN, budget, c.journalsDataSource);

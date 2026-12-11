@@ -38,6 +38,31 @@ export const CAMPAIGNS: Campaign[] = [
     wikiDataSource: "99447c77-cb6b-820e-8858-0713969d0693", // CoS 2 Campaign Wiki
     logName: "CoS 2",
   },
+  {
+    id: "cos1",
+    name: "Curse of Strahd (Friday table)",
+    channelIds: [],
+    searchBinding: "SEARCH_COS1",
+    journalsDataSource: "b4b4a215-c2e0-4d11-be91-bf35c484232b", // CoS Journals
+    wikiDataSource: "43147c77-cb6b-81b2-b9a9-000b17ed1ed1", // CoS 1 Campaign Wiki
+    logName: "CoS 1",
+  },
+  {
+    id: "toa2",
+    name: "Tomb of Annihilation (ToA 2)",
+    channelIds: [],
+    searchBinding: "SEARCH_TOA2",
+    journalsDataSource: "1fe47c77-cb6b-810f-8e40-000b5c3f0fac", // ToA2 Journals (no player wiki yet)
+    logName: "ToA 2",
+  },
+  {
+    id: "awa",
+    name: "Tomb of Annihilation (After Work Adventures)",
+    channelIds: [],
+    searchBinding: "SEARCH_AWA",
+    journalsDataSource: "1fe47c77-cb6b-819e-9e7f-000b368c31a5", // ToA Journals (no player wiki yet)
+    logName: "ToA",
+  },
 ];
 
 // How the bot talks. Edit freely.

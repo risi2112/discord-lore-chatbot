@@ -13,7 +13,10 @@
   // One AI Search instance per campaign. Create the instance in the Cloudflare
   // dashboard first, with this exact name, then deploy.
   "ai_search": [
-    { "binding": "SEARCH_COS2", "instance_name": "cos2-lore" }
+    { "binding": "SEARCH_COS2", "instance_name": "cos2-lore" },
+    { "binding": "SEARCH_COS1", "instance_name": "cos1-lore" },
+    { "binding": "SEARCH_TOA2", "instance_name": "toa2-lore" },
+    { "binding": "SEARCH_AWA", "instance_name": "awa-lore" }
   ],
 
   // Small key-value store for sync progress and the session/wiki index.
