@@ -1,6 +1,25 @@
 import { answer } from "./answer";
-import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, NOT_FOUND_COLOR, campaignForChannel, playerColor } from "./config";
-import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, json, postAnswerWithPing, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
+import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, campaignForChannel, playerColor, type Campaign } from "./config";
+import { conversationForThread, linkThread, loadConversation, newConversationId, saveConversation, type Conversation, type Turn } from "./conversation";
+import {
+  COMMAND_NAMES,
+  EPHEMERAL,
+  FOLLOW_UP_PREFIX,
+  InteractionType,
+  ResponseType,
+  clip,
+  deleteMessage,
+  followUpButton,
+  followUpModal,
+  json,
+  postAnswerWithPing,
+  registerCommands,
+  sendMessage,
+  setBotPicture,
+  startThread,
+  verifyDiscordRequest,
+  type Embed,
+} from "./discord";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
 import { loadProgress, syncCampaign } from "./sync";
@@ -53,6 +72,181 @@ async function syncAll(env: Env, minute?: number) {
   return results;
 }
 
+interface Asker {
+  userId?: string;
+  name: string;
+}
+
+function askerOf(interaction: any): Asker {
+  return {
+    userId: interaction.member?.user?.id ?? interaction.user?.id,
+    name: interaction.member?.nick || interaction.member?.user?.global_name || interaction.member?.user?.username || "Someone",
+  };
+}
+
+// The channel the interaction happened in, and its parent when that channel is a thread.
+function whereFrom(interaction: any): { channelId?: string; parentId?: string; campaign?: Campaign; inThread: boolean } {
+  const channelId: string | undefined = interaction.channel_id ?? interaction.channel?.id;
+  const parentId: string | undefined = interaction.channel?.parent_id ?? undefined;
+  const direct = campaignForChannel(channelId);
+  const viaParent = direct ? undefined : campaignForChannel(parentId);
+  return { channelId, parentId, campaign: direct ?? viaParent, inThread: !direct && !!viaParent };
+}
+
+// Builds the answer card: "June asked", the question in italics, the answer, and links to its sources.
+async function makeCard(env: Env, campaign: Campaign, question: string, asker: Asker, history: Turn[]) {
+  const author = { name: clip(`${asker.name} asked`, 256) };
+  const asked = question.charAt(0).toUpperCase() + question.slice(1);
+  const q = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 300).replace(/\*/g, "");
+  const color = playerColor(asker.userId);
+  let embed: Embed;
+  let log = { answer: "", sources: "", answeredBy: "Failed" };
+  try {
+    const [a, progress] = await Promise.all([answer(env, campaign, question, history), loadProgress(env, campaign).catch(() => null)]);
+    const loading =
+      progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
+    embed = {
+      author,
+      description: clip(`*${q}*\n\n${a.body}`, 4000),
+      color,
+      footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
+    };
+    if (a.links.length) {
+      // Each source links to the paragraph in the Notion recap it came from.
+      const links = a.links.map((l) => `[${l.label}](${l.url})`).join(" · ");
+      embed.description = clip(`*${q}*\n\n${a.body}\n\n${links}`, 4000);
+      embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
+    }
+    if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
+    log = { answer: a.body, sources: a.sources, answeredBy: a.model };
+  } catch (err) {
+    console.error("answer failed", err);
+    embed = { author, description: `*${q}*\n\nCouldn't reach the journal just now. Try again in a minute, or ask Arri.`, color };
+    log.answer = String(err instanceof Error ? err.message : err);
+  }
+  return { embed, log };
+}
+
+async function logToNotion(env: Env, campaign: Campaign, question: string, asker: Asker, log: { answer: string; sources: string; answeredBy: string }) {
+  if (!env.LOG_DATA_SOURCE || !env.NOTION_TOKEN) return;
+  await logQuestion(env.NOTION_TOKEN, env.LOG_DATA_SOURCE, { question, askedBy: asker.name, campaign: campaign.logName, ...log }).catch((err) =>
+    console.error("Notion log failed", err),
+  );
+}
+
+async function rememberTurn(env: Env, convId: string, conv: Conversation, question: string, answerText: string) {
+  conv.turns.push({ q: question, a: answerText });
+  await saveConversation(env, convId, conv).catch((err) => console.error("conversation save failed", err));
+}
+
+const notLinked = (channelId?: string) =>
+  json({
+    type: ResponseType.MESSAGE,
+    data: { flags: EPHEMERAL, content: `This channel isn't linked to a campaign yet. Channel ID: \`${channelId}\` (add it to config.ts).` },
+  });
+
+// /q, /ask, /helper: answer in the channel (or in a follow-up thread, with its history).
+function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Response {
+  const where = whereFrom(interaction);
+  const campaign = where.campaign;
+  if (!campaign) return notLinked(where.channelId);
+  const question = String(interaction.data.options?.find((o: any) => o.name === "question")?.value ?? "").trim();
+  const asker = askerOf(interaction);
+
+  // Discord needs a reply within 3 seconds: post a placeholder now, answer after.
+  ctx.waitUntil(
+    (async () => {
+      let convId: string | null = null;
+      let conv: Conversation | null = null;
+      if (where.inThread && where.channelId) {
+        convId = await conversationForThread(env, where.channelId);
+        if (convId) conv = await loadConversation(env, convId);
+      }
+      if (!convId || !conv) {
+        convId = newConversationId();
+        conv = { campaign: campaign.id, title: question, turns: [], threadId: where.inThread ? where.channelId : undefined };
+        if (where.inThread && where.channelId) await linkThread(env, where.channelId, convId);
+      }
+      const { embed, log } = await makeCard(env, campaign, question, asker, conv.turns);
+      await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], followUpButton(convId));
+      await rememberTurn(env, convId, conv, question, log.answer);
+      await logToNotion(env, campaign, question, asker, log);
+    })(),
+  );
+  // A normal (not deferred) placeholder, so the answer can arrive as a separate message that pings.
+  return json({ type: ResponseType.MESSAGE, data: { content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
+}
+
+// "Follow up" button: open the pop-up with a text box.
+function handleFollowUpButton(interaction: any): Response {
+  const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
+  return json({ type: ResponseType.MODAL, data: followUpModal(convId) });
+}
+
+// The pop-up was submitted: answer in the conversation's thread, opening it if needed.
+function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext): Response {
+  const where = whereFrom(interaction);
+  const campaign = where.campaign;
+  if (!campaign) return notLinked(where.channelId);
+  const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
+  const question = String(interaction.data.components?.[0]?.components?.[0]?.value ?? "").trim();
+  const asker = askerOf(interaction);
+  const cardMessageId: string | undefined = interaction.message?.id;
+
+  ctx.waitUntil(
+    (async () => {
+      const tellAsker = (content: string) =>
+        fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APPLICATION_ID}/${interaction.token}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ content, flags: EPHEMERAL }),
+        }).catch(() => undefined);
+
+      const conv: Conversation = (await loadConversation(env, convId)) ?? { campaign: campaign.id, title: question, turns: [] };
+
+      // Which thread to answer in.
+      let threadId = where.inThread ? where.channelId : conv.threadId;
+      if (!threadId && where.channelId && cardMessageId) {
+        try {
+          threadId = await startThread(env.DISCORD_BOT_TOKEN, where.channelId, cardMessageId, conv.title || question);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          // A thread opened from a message shares the message's id, so an existing one can be reused.
+          if (msg.includes("160004")) threadId = cardMessageId;
+          else {
+            console.error("thread failed", msg);
+            await tellAsker("Couldn't open a follow-up thread. Lore Master may need permission to create threads in this channel. Ask Arri.");
+            return;
+          }
+        }
+      }
+      if (!threadId) return;
+      if (conv.threadId !== threadId) {
+        conv.threadId = threadId;
+        await linkThread(env, threadId, convId);
+      }
+
+      const placeholder = await sendMessage(env.DISCORD_BOT_TOKEN, threadId, { content: "*Checking the journal…*" });
+      if (!placeholder) {
+        await tellAsker("Couldn't post in the follow-up thread. Lore Master may need permission to send messages in threads. Ask Arri.");
+        return;
+      }
+      const { embed, log } = await makeCard(env, campaign, question, asker, conv.turns);
+      await sendMessage(env.DISCORD_BOT_TOKEN, threadId, {
+        content: asker.userId ? `<@${asker.userId}>` : undefined,
+        ping: asker.userId,
+        embeds: [embed],
+        components: followUpButton(convId),
+      });
+      await deleteMessage(env.DISCORD_BOT_TOKEN, threadId, placeholder);
+      await rememberTurn(env, convId, conv, question, log.answer);
+      await logToNotion(env, campaign, question, asker, log);
+    })(),
+  );
+  // Close the pop-up without posting anything here; the answer goes in the thread.
+  return json({ type: ResponseType.DEFERRED_UPDATE });
+}
+
 async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const body = await req.text();
   const ok = await verifyDiscordRequest(
@@ -67,72 +261,14 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
   if (interaction.type === InteractionType.PING) return json({ type: ResponseType.PONG });
 
   if (interaction.type === InteractionType.APPLICATION_COMMAND && (COMMAND_NAMES as readonly string[]).includes(interaction.data?.name)) {
-    const channelId: string | undefined = interaction.channel_id ?? interaction.channel?.id;
-    const campaign = campaignForChannel(channelId);
-    if (!campaign) {
-      return json({
-        type: ResponseType.MESSAGE,
-        data: {
-          flags: EPHEMERAL,
-          content: `This channel isn't linked to a campaign yet. Channel ID: \`${channelId}\` (add it to config.ts).`,
-        },
-      });
-    }
-
-    const question = String(interaction.data.options?.find((o: any) => o.name === "question")?.value ?? "").trim();
-    const userId: string | undefined = interaction.member?.user?.id ?? interaction.user?.id;
-    const user = interaction.member?.nick || interaction.member?.user?.global_name || interaction.member?.user?.username || "Someone";
-
-    // Discord needs a reply within 3 seconds: post a placeholder now, answer after.
-    ctx.waitUntil(
-      (async () => {
-        // "June asked", then the question in italics, then the answer and its sources.
-        const author = { name: clip(`${user} asked`, 256) };
-        const asked = question.charAt(0).toUpperCase() + question.slice(1);
-        const q = clip(/[?.!]$/.test(asked) ? asked : `${asked}?`, 300).replace(/\*/g, "");
-        const color = playerColor(userId);
-        let embed: Embed;
-        let log = { answer: "", sources: "", answeredBy: "Failed" };
-        try {
-          const [a, progress] = await Promise.all([answer(env, campaign, question), loadProgress(env, campaign).catch(() => null)]);
-          const loading =
-            progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
-          embed = {
-            author,
-            description: clip(`*${q}*\n\n${a.body}`, 4000),
-            color,
-            footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
-          };
-          if (a.links.length) {
-            // Each source links to the paragraph in the Notion recap it came from.
-            const links = a.links.map((l) => `[${l.label}](${l.url})`).join(" · ");
-            embed.description = clip(`*${q}*\n\n${a.body}\n\n${links}`, 4000);
-            embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
-          }
-          if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
-          log = { answer: a.body, sources: a.sources, answeredBy: a.model };
-        } catch (err) {
-          console.error("answer failed", err);
-          embed = {
-            author,
-            description: `*${q}*\n\nCouldn't reach the journal just now. Try again in a minute, or ask Arri.`,
-            color,
-          };
-          log.answer = String(err instanceof Error ? err.message : err);
-        }
-        await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, userId, [embed]);
-        if (env.LOG_DATA_SOURCE && env.NOTION_TOKEN) {
-          await logQuestion(env.NOTION_TOKEN, env.LOG_DATA_SOURCE, {
-            question,
-            askedBy: user,
-            campaign: campaign.logName,
-            ...log,
-          }).catch((err) => console.error("Notion log failed", err));
-        }
-      })(),
-    );
-    // A normal (not deferred) placeholder, so the answer can arrive as a separate message that pings.
-    return json({ type: ResponseType.MESSAGE, data: { content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
+    return handleCommand(interaction, env, ctx);
+  }
+  const customId: string = interaction.data?.custom_id ?? "";
+  if (interaction.type === InteractionType.MESSAGE_COMPONENT && customId.startsWith(FOLLOW_UP_PREFIX)) {
+    return handleFollowUpButton(interaction);
+  }
+  if (interaction.type === InteractionType.MODAL_SUBMIT && customId.startsWith(FOLLOW_UP_PREFIX)) {
+    return handleFollowUpSubmit(interaction, env, ctx);
   }
 
   return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, content: "Unknown command." } });

@@ -1,3 +1,4 @@
+import type { Turn } from "./conversation";
 // Turns a player's question into an answer grounded in the campaign's notes.
 
 import { PERSONA, type Campaign } from "./config";
@@ -69,7 +70,14 @@ export function parseAnswer(raw: string): ParsedAnswer {
   return { title: title.replace(/^#+\s*/, ""), body: text, sources: noSources ? "" : sources.replace(/\.+$/, ""), found };
 }
 
-export function buildUserMessage(question: string, ctx: CampaignContext | null, excerpts: string): string {
+export function buildUserMessage(question: string, ctx: CampaignContext | null, excerpts: string, history: Turn[] = []): string {
+  const earlier = history.length
+    ? [
+        "## Earlier in this conversation (use it to understand the new question; answer only the new one)",
+        ...history.map((t) => `Q: ${t.q}\nA: ${t.a}`),
+        "",
+      ]
+    : [];
   return [
     "## Sessions so far",
     ctx?.sessions || "(none indexed yet)",
@@ -80,6 +88,7 @@ export function buildUserMessage(question: string, ctx: CampaignContext | null, 
     "## Relevant excerpts",
     excerpts || "(no matching excerpts found)",
     "",
+    ...earlier,
     "## Player question",
     question,
   ].join("\n");
@@ -278,11 +287,13 @@ export interface Answer extends ParsedAnswer {
   links: SourceLink[];
 }
 
-export async function answer(env: Env, c: Campaign, question: string): Promise<Answer> {
+export async function answer(env: Env, c: Campaign, question: string, history: Turn[] = []): Promise<Answer> {
   const ctx = await env.LORE.get<CampaignContext>(`context:${c.id}`, "json");
-  const found = await retrieve(env, c, question, ctx);
+  // A follow-up like "what happened to him after?" needs the earlier question to find the right notes.
+  const searchFor_ = history.length ? `${history[history.length - 1].q}\n${question}` : question;
+  const found = await retrieve(env, c, searchFor_, ctx);
   const system = systemPrompt(c);
-  const user = buildUserMessage(question, ctx, found.text);
+  const user = buildUserMessage(question, ctx, found.text, history);
 
   // Try each model in order until one answers. Claude first when ANSWER_MODEL
   // is "claude" and a key is set; the free models are always the backups.

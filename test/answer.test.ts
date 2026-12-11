@@ -169,6 +169,10 @@ test("/ask in a linked channel posts a placeholder, then the answer with a ping"
     assert.equal(edited.content, "<@4242>");
     assert.deepEqual(edited.allowed_mentions, { users: ["4242"] });
     assert.ok(deletedPlaceholder);
+    // The card has a "Follow up" button, and the question and answer are remembered for it.
+    const convId = edited.components[0].components[0].custom_id.replace("followup:", "");
+    const saved = JSON.parse((env.LORE as FakeKV).store.get(`conv:${convId}`)!);
+    assert.deepEqual(saved.turns, [{ q: "Where was the log?", a: "On the desk in Davian's room." }]);
     assert.equal(logged.parent.data_source_id, "log-ds");
     assert.equal(logged.properties.Question.title[0].text.content, "Where was the log?");
     assert.equal(logged.properties.Campaign.select.name, "CoS 2");
@@ -283,4 +287,113 @@ test("with ANSWER_MODEL=claude, Claude answers first and free models back it up"
   const second = await answer(env, c, "Who is Davian?");
   assert.deepEqual([second.body, second.model], ["From the free backup.", "Free model"]);
   assert.deepEqual(tried, ["@cf/meta/llama-3.3-70b-instruct-fp8-fast"]);
+});
+
+test("Follow up button opens a pop-up with a text box", async () => {
+  const { req, pub } = await signed({ type: 3, token: "tok", channel_id: "123", data: { custom_id: "followup:abc" } });
+  const res = await worker.fetch(req, { DISCORD_PUBLIC_KEY: pub } as any, ctxStub().ctx);
+  const body: any = await res.json();
+  assert.equal(body.type, 9);
+  assert.equal(body.data.custom_id, "followup:abc");
+  assert.equal(body.data.components[0].components[0].custom_id, "question");
+});
+
+test("a follow-up opens a thread on the card and answers there with the earlier Q&A", async () => {
+  c.channelIds.push("123");
+  try {
+    let prompt = "";
+    const { env } = makeEnv(async (_m, input) => {
+      prompt = input.messages.map((m: any) => m.content).join("\n");
+      return { response: "TITLE: Davian later\nDavian went back to the winery.\nSOURCES: Session 20: Just a Druid" };
+    });
+    const kv = env.LORE as FakeKV;
+    kv.store.set("conv:abc", JSON.stringify({ campaign: "cos2", title: "Who is Davian?", turns: [{ q: "Who is Davian?", a: "Davian runs the winery." }] }));
+    const { req, pub } = await signed({
+      type: 5,
+      token: "tok",
+      channel_id: "123",
+      message: { id: "card1" },
+      member: { user: { id: "4242", global_name: "June" } },
+      data: { custom_id: "followup:abc", components: [{ type: 1, components: [{ type: 4, custom_id: "question", value: "What did he do next?" }] }] },
+    });
+    const posted: any[] = [];
+    let threadName = "";
+    const deleted: string[] = [];
+    const m = mockFetch((url, init) => {
+      if (url === "https://discord.com/api/v10/channels/123/messages/card1/threads" && init.method === "POST") {
+        threadName = JSON.parse(String(init.body)).name;
+        return jsonRes({ id: "thread9" });
+      }
+      if (url === "https://discord.com/api/v10/channels/thread9/messages" && init.method === "POST") {
+        posted.push(JSON.parse(String(init.body)));
+        return jsonRes({ id: `msg${posted.length}` });
+      }
+      if (url.startsWith("https://discord.com/api/v10/channels/thread9/messages/") && init.method === "DELETE") {
+        deleted.push(url.split("/").pop()!);
+        return new Response(null, { status: 204 });
+      }
+    });
+    restore = m.restore;
+    const { ctx, pending } = ctxStub();
+    const res = await worker.fetch(req, { ...env, DISCORD_PUBLIC_KEY: pub, DISCORD_APPLICATION_ID: "app", DISCORD_BOT_TOKEN: "bt" }, ctx);
+    assert.deepEqual(await res.json(), { type: 6 });
+    await Promise.all(pending);
+
+    assert.equal(threadName, "Who is Davian?");
+    assert.equal(posted[0].content, "*Checking the journal…*");
+    const answerMsg = posted[1];
+    assert.equal(answerMsg.content, "<@4242>");
+    assert.deepEqual(answerMsg.allowed_mentions, { users: ["4242"] });
+    assert.match(answerMsg.embeds[0].description, /Davian went back to the winery/);
+    assert.equal(answerMsg.components[0].components[0].custom_id, "followup:abc");
+    assert.deepEqual(deleted, ["msg1"]);
+    // The model saw the earlier question and answer.
+    assert.match(prompt, /Q: Who is Davian\?\nA: Davian runs the winery\./);
+    const saved = JSON.parse(kv.store.get("conv:abc")!);
+    assert.equal(saved.threadId, "thread9");
+    assert.equal(saved.turns.length, 2);
+    assert.equal(kv.store.get("thread:thread9"), "abc");
+  } finally {
+    c.channelIds.pop();
+  }
+});
+
+test("/q inside a follow-up thread keeps the thread's history", async () => {
+  c.channelIds.push("123");
+  try {
+    let prompt = "";
+    const { env } = makeEnv(async (_m, input) => {
+      prompt = input.messages.map((m: any) => m.content).join("\n");
+      return { response: "TITLE: x\nAnswer three.\nSOURCES: none" };
+    });
+    const kv = env.LORE as FakeKV;
+    kv.store.set("thread:thread9", "abc");
+    kv.store.set("conv:abc", JSON.stringify({ campaign: "cos2", title: "Q1", threadId: "thread9", turns: [{ q: "Q1", a: "A1" }, { q: "Q2", a: "A2" }] }));
+    const { req, pub } = await signed({
+      type: 2,
+      token: "tok",
+      channel_id: "thread9",
+      channel: { id: "thread9", parent_id: "123", type: 11 },
+      member: { user: { id: "4242", global_name: "June" } },
+      data: { name: "q", options: [{ name: "question", value: "And then?" }] },
+    });
+    let sent: any;
+    const m = mockFetch((url, init) => {
+      if (url === "https://discord.com/api/v10/webhooks/app/tok" && init.method === "POST") {
+        sent = JSON.parse(String(init.body));
+        return jsonRes({ id: "m" });
+      }
+      if (url.endsWith("/messages/@original") && init.method === "DELETE") return new Response(null, { status: 204 });
+    });
+    restore = m.restore;
+    const { ctx, pending } = ctxStub();
+    const res = await worker.fetch(req, { ...env, DISCORD_PUBLIC_KEY: pub, DISCORD_APPLICATION_ID: "app" }, ctx);
+    assert.equal(((await res.json()) as any).type, 4);
+    await Promise.all(pending);
+    assert.match(prompt, /Q: Q2\nA: A2/);
+    assert.equal(sent.components[0].components[0].custom_id, "followup:abc");
+    assert.equal(JSON.parse(kv.store.get("conv:abc")!).turns.length, 3);
+  } finally {
+    c.channelIds.pop();
+  }
 });

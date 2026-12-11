@@ -2,8 +2,8 @@
 
 const DISCORD_API = "https://discord.com/api/v10";
 
-export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2 } as const;
-export const ResponseType = { PONG: 1, MESSAGE: 4, DEFERRED_MESSAGE: 5 } as const;
+export const InteractionType = { PING: 1, APPLICATION_COMMAND: 2, MESSAGE_COMPONENT: 3, MODAL_SUBMIT: 5 } as const;
+export const ResponseType = { PONG: 1, MESSAGE: 4, DEFERRED_MESSAGE: 5, DEFERRED_UPDATE: 6, MODAL: 9 } as const;
 export const EPHEMERAL = 1 << 6;
 
 export function hexToBytes(hex: string): Uint8Array {
@@ -43,10 +43,15 @@ export interface Embed {
   thumbnail?: { url: string };
 }
 
-export async function editOriginal(applicationId: string, token: string, message: { content?: string; embeds?: Embed[] }): Promise<void> {
+export async function editOriginal(
+  applicationId: string,
+  token: string,
+  message: { content?: string; embeds?: Embed[]; components?: unknown[] },
+): Promise<void> {
   const body: Record<string, unknown> = { allowed_mentions: { parse: [] } };
   if (message.content !== undefined) body.content = clip(message.content);
   if (message.embeds) body.embeds = message.embeds;
+  if (message.components) body.components = message.components;
   const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -66,12 +71,13 @@ export async function postAnswerWithPing(
   token: string,
   userId: string | undefined,
   embeds: Embed[],
+  components?: unknown[],
 ): Promise<void> {
   if (userId) {
     const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ content: `<@${userId}>`, embeds, allowed_mentions: { users: [userId] } }),
+      body: JSON.stringify({ content: `<@${userId}>`, embeds, components, allowed_mentions: { users: [userId] } }),
     });
     if (res.ok) {
       const del = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
@@ -80,7 +86,91 @@ export async function postAnswerWithPing(
     }
     console.error("Discord follow-up failed", res.status, await res.text());
   }
-  await editOriginal(applicationId, token, { embeds });
+  await editOriginal(applicationId, token, { embeds, components });
+}
+
+// --- Follow-up threads ---
+
+export const FOLLOW_UP_PREFIX = "followup:";
+
+// The "Follow up" button under each answer. Its id carries the conversation id.
+export function followUpButton(convId: string): unknown[] {
+  return [
+    {
+      type: 1, // action row
+      components: [{ type: 2, style: 2, label: "Follow up", emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${convId}` }],
+    },
+  ];
+}
+
+// The pop-up with a text box that the button opens.
+export function followUpModal(convId: string): unknown {
+  return {
+    custom_id: `${FOLLOW_UP_PREFIX}${convId}`,
+    title: "Ask a follow-up",
+    components: [
+      {
+        type: 1,
+        components: [
+          {
+            type: 4, // text input
+            custom_id: "question",
+            label: "Your question",
+            style: 2, // paragraph
+            placeholder: "What happened to him after that?",
+            required: true,
+            max_length: 300,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+async function botFetch(botToken: string, path: string, init: { method: string; body?: unknown }): Promise<Response> {
+  return fetch(`${DISCORD_API}${path}`, {
+    method: init.method,
+    headers: { Authorization: `Bot ${botToken}`, "content-type": "application/json" },
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+}
+
+// Opens a thread attached to an answer card. Returns the thread id.
+export async function startThread(botToken: string, channelId: string, messageId: string, name: string): Promise<string> {
+  const res = await botFetch(botToken, `/channels/${channelId}/messages/${messageId}/threads`, {
+    method: "POST",
+    body: { name: clip(name, 100), auto_archive_duration: 1440 },
+  });
+  if (!res.ok) throw new Error(`Discord thread ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const data: any = await res.json();
+  return data.id;
+}
+
+export async function sendMessage(
+  botToken: string,
+  channelId: string,
+  message: { content?: string; embeds?: Embed[]; components?: unknown[]; ping?: string },
+): Promise<string | undefined> {
+  const res = await botFetch(botToken, `/channels/${channelId}/messages`, {
+    method: "POST",
+    body: {
+      content: message.content,
+      embeds: message.embeds,
+      components: message.components,
+      allowed_mentions: message.ping ? { users: [message.ping] } : { parse: [] },
+    },
+  });
+  if (!res.ok) {
+    console.error("Discord send failed", res.status, await res.text());
+    return undefined;
+  }
+  const data: any = await res.json();
+  return data.id;
+}
+
+export async function deleteMessage(botToken: string, channelId: string, messageId: string): Promise<void> {
+  const res = await botFetch(botToken, `/channels/${channelId}/messages/${messageId}`, { method: "DELETE" });
+  if (!res.ok) console.error("Discord delete failed", res.status, await res.text());
 }
 
 // Three names for the same command, so players find it however they type.
