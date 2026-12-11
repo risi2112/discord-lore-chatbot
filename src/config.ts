@@ -23,8 +23,8 @@ export interface Campaign {
 
 // The bot's own picture (Discord profile and command-menu icon), from public/.
 // Change the file or bump BRANDING_VERSION to make the bot update it.
-export const BOT_PICTURE = "raven.png";
-export const BRANDING_VERSION = "1";
+export const BOT_PICTURE = "pen-d20.png";
+export const BRANDING_VERSION = "2";
 
 export const CAMPAIGNS: Campaign[] = [
   {
