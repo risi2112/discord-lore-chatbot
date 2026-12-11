@@ -119,12 +119,34 @@ export function followUpButton(convId: string): unknown[] {
   ];
 }
 
-// The pop-up with a text box that the button opens.
-export function followUpModal(convId: string): unknown {
+// Pulls the question and answer back out of an answer card, to show them in the pop-up.
+export function cardSummary(message: any): { question: string; answer: string } | undefined {
+  const desc: string | undefined = message?.embeds?.[0]?.description;
+  if (!desc) return undefined;
+  const parts = desc.split("\n\n");
+  const question = (parts.shift() || "").replace(/^\[?\*(.*)\*\]?(\(.*\))?$/, "$1").trim();
+  // The last part is the row of source links when it is all links.
+  if (parts.length > 1 && /^\[.+\]\(https?:\/\/.+\)$/.test(parts[parts.length - 1].trim())) parts.pop();
+  const answer = parts.join("\n\n").trim();
+  return question ? { question, answer } : undefined;
+}
+
+// The pop-up with a text box that the button opens. When the card's question and
+// answer are known, they show at the top so the player can see what they're following up on.
+export function followUpModal(convId: string, about?: { question: string; answer: string }): unknown {
+  const shown = about
+    ? [
+        {
+          type: 10, // text display
+          content: clip(`**You're following up on:** ${about.question}\n${about.answer.split("\n").map((l) => `> ${l}`).join("\n")}`, 1500),
+        },
+      ]
+    : [];
   return {
     custom_id: `${FOLLOW_UP_PREFIX}${convId}`,
     title: "Ask a follow-up",
     components: [
+      ...shown,
       {
         type: 1,
         components: [

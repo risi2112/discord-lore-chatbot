@@ -290,12 +290,26 @@ test("with ANSWER_MODEL=claude, Claude answers first and free models back it up"
 });
 
 test("Follow up button opens a pop-up with a text box", async () => {
-  const { req, pub } = await signed({ type: 3, token: "tok", channel_id: "123", data: { custom_id: "followup:abc" } });
+  const { req, pub } = await signed({
+    type: 3,
+    token: "tok",
+    channel_id: "123",
+    message: {
+      embeds: [{ description: "*Who is Davian?*\n\nDavian runs the winery.\n- Two sons (Session 18)\n\n[Wiki: Davian](https://www.notion.so/x)" }],
+    },
+    data: { custom_id: "followup:abc" },
+  });
   const res = await worker.fetch(req, { DISCORD_PUBLIC_KEY: pub } as any, ctxStub().ctx);
   const body: any = await res.json();
   assert.equal(body.type, 9);
   assert.equal(body.data.custom_id, "followup:abc");
-  assert.equal(body.data.components[0].components[0].custom_id, "question");
+  // The card's question and answer show at the top, without the source links.
+  assert.equal(body.data.components[0].type, 10);
+  assert.equal(
+    body.data.components[0].content,
+    "**You're following up on:** Who is Davian?\n> Davian runs the winery.\n> - Two sons (Session 18)",
+  );
+  assert.equal(body.data.components[1].components[0].custom_id, "question");
 });
 
 test("a follow-up opens a thread on the card and answers there with the earlier Q&A", async () => {

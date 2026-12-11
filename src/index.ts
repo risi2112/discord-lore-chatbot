@@ -11,6 +11,7 @@ import {
   deleteMessage,
   followUpButton,
   followUpModal,
+  cardSummary,
   json,
   postAnswerWithPing,
   registerCommands,
@@ -190,10 +191,20 @@ function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Respo
   return json({ type: ResponseType.MESSAGE, data: { content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
 }
 
+// Finds a text box's value in a submitted pop-up, wherever Discord nested it.
+function findInput(components: any[] | undefined, id: string): string | undefined {
+  for (const c of components || []) {
+    if (c?.custom_id === id && typeof c.value === "string") return c.value;
+    const inner = findInput(c?.components, id) ?? (c?.component ? findInput([c.component], id) : undefined);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
 // "Follow up" button: open the pop-up with a text box.
 function handleFollowUpButton(interaction: any): Response {
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
-  return json({ type: ResponseType.MODAL, data: followUpModal(convId) });
+  return json({ type: ResponseType.MODAL, data: followUpModal(convId, cardSummary(interaction.message)) });
 }
 
 // The pop-up was submitted: answer in the conversation's thread, opening it if needed.
@@ -202,7 +213,7 @@ function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext)
   const campaign = where.campaign;
   if (!campaign) return notLinked(where.channelId);
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
-  const question = String(interaction.data.components?.[0]?.components?.[0]?.value ?? "").trim();
+  const question = String(findInput(interaction.data.components, "question") ?? "").trim();
   const asker = askerOf(interaction);
   const cardMessageId: string | undefined = interaction.message?.id;
 
