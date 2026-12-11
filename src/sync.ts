@@ -105,9 +105,12 @@ export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: nu
   const state: SyncState = (await env.LORE.get<SyncState>(stateKey, "json")) || { pages: {} };
   let dirty = false;
 
+  // Load order: wiki entries first (short, and they hold the "who is X" facts),
+  // then recaps from the first session to the latest.
+  const bySession = [...journals].sort((a, b) => (a.session ?? 1e9) - (b.session ?? 1e9));
   const entries: Entry[] = [
-    ...journals.map((row) => ({ kind: "journal" as Kind, row })),
     ...wiki.map((row) => ({ kind: "wiki" as Kind, row })),
+    ...bySession.map((row) => ({ kind: "journal" as Kind, row })),
   ];
   const live = new Set(entries.map((e) => e.row.id));
   if (state.total !== entries.length) {
