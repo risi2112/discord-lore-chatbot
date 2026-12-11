@@ -2,6 +2,7 @@
 
 import { PERSONA, type Campaign } from "./config";
 import { searchFor, type Env } from "./env";
+import type { Heading } from "./notion";
 import type { CampaignContext } from "./sync";
 
 const WORKERS_AI_TIMEOUT_MS = 18_000;
@@ -78,23 +79,78 @@ export function buildUserMessage(question: string, ctx: CampaignContext | null, 
   ].join("\n");
 }
 
-async function retrieve(env: Env, c: Campaign, question: string, ctx: CampaignContext | null): Promise<string> {
+interface Retrieved {
+  text: string; // excerpts formatted for the prompt
+  chunks: { key: string; text: string }[]; // best first
+}
+
+async function retrieve(env: Env, c: Campaign, question: string, ctx: CampaignContext | null): Promise<Retrieved> {
   try {
     const res = await searchFor(env, c.searchBinding).search({
       query: question,
       ai_search_options: { retrieval: { max_num_results: 8, match_threshold: 0.3 } },
     });
-    return (res.chunks || [])
-      .map((ch) => {
-        const key = ch.item?.key || "";
-        const label = ctx?.labels[key] || key.replace(/\.md$/, "");
-        return `[${label}]\n${ch.text.trim()}`;
-      })
+    const chunks = (res.chunks || []).map((ch) => ({ key: ch.item?.key || "", text: ch.text.trim() }));
+    const text = chunks
+      .map((ch) => `[${ctx?.labels[ch.key] || ch.key.replace(/\.md$/, "")}]\n${ch.text}`)
       .join("\n\n---\n\n");
+    return { text, chunks };
   } catch (err) {
     console.error("search failed", err);
-    return "";
+    return { text: "", chunks: [] };
   }
+}
+
+export interface SourceLink {
+  label: string;
+  url: string;
+}
+
+const pageIdFromKey = (key: string) => key.replace(/^[a-z]+-/, "").replace(/\.md$/, "");
+
+// Turns the model's SOURCES line into links to the right Notion page and,
+// when the passage it used sits under a heading, to that section.
+export function sourceLinks(
+  sources: string,
+  labels: Record<string, string>,
+  chunks: { key: string; text: string }[],
+  headings: Record<string, Heading[]>,
+): SourceLink[] {
+  if (!sources) return [];
+  const lower = sources.toLowerCase();
+  const sessionNums = new Set([...sources.matchAll(/session\s+(\d+)/gi)].map((m) => m[1]));
+  const found: { key: string; label: string; at: number }[] = [];
+  for (const [key, label] of Object.entries(labels)) {
+    let at = lower.indexOf(label.toLowerCase());
+    if (at < 0) {
+      const name = label.replace(/^Wiki:\s*/, "").toLowerCase();
+      if (label.startsWith("Wiki:") && name.length > 3) at = lower.indexOf(name);
+    }
+    if (at < 0) {
+      const m = label.match(/^Session (\d+):/);
+      if (m && sessionNums.has(m[1])) at = lower.search(new RegExp(`session\\s+${m[1]}\\b`));
+    }
+    if (at >= 0) found.push({ key, label, at });
+  }
+  found.sort((a, b) => a.at - b.at);
+
+  const links: SourceLink[] = [];
+  const seen = new Set<string>();
+  for (const f of found) {
+    if (seen.has(f.key)) continue;
+    seen.add(f.key);
+    const pageId = pageIdFromKey(f.key);
+    let url = `https://www.notion.so/${pageId}`;
+    const chunk = chunks.find((ch) => ch.key === f.key);
+    const pageHeadings = headings[pageId] || [];
+    if (chunk && pageHeadings.length) {
+      const inChunk = [...chunk.text.matchAll(/^#{1,3}\s+(.+)$/gm)].map((m) => m[1].trim());
+      const hit = inChunk.map((t) => pageHeadings.find((h) => h.text === t)).find(Boolean);
+      if (hit) url += `#${hit.id}`;
+    }
+    links.push({ label: f.label, url });
+  }
+  return links;
 }
 
 export function extractText(out: any): string {
@@ -167,21 +223,30 @@ async function askClaude(env: Env, system: string, user: string): Promise<string
 
 export interface Answer extends ParsedAnswer {
   model: "Free model" | "Claude";
+  links: SourceLink[];
 }
 
-export async function answer(env: Env, c: Campaign, question: string): Promise<Answer> {
+export async function answer(env: Env, c: Campaign, question: string, headings: Record<string, Heading[]> = {}): Promise<Answer> {
   const ctx = await env.LORE.get<CampaignContext>(`context:${c.id}`, "json");
-  const excerpts = await retrieve(env, c, question, ctx);
+  const found = await retrieve(env, c, question, ctx);
   const system = systemPrompt(c);
-  const user = buildUserMessage(question, ctx, excerpts);
+  const user = buildUserMessage(question, ctx, found.text);
 
+  let raw: string;
+  let model: Answer["model"];
   if ((env.ANSWER_MODEL || "workers-ai") === "claude") {
-    return { ...parseAnswer(await askClaude(env, system, user)), model: "Claude" };
+    raw = await askClaude(env, system, user);
+    model = "Claude";
+  } else {
+    try {
+      raw = await askWorkersAI(env, system, user);
+      model = "Free model";
+    } catch (err) {
+      console.warn("Workers AI failed, falling back to Claude:", err);
+      raw = await askClaude(env, system, user);
+      model = "Claude";
+    }
   }
-  try {
-    return { ...parseAnswer(await askWorkersAI(env, system, user)), model: "Free model" };
-  } catch (err) {
-    console.warn("Workers AI failed, falling back to Claude:", err);
-    return { ...parseAnswer(await askClaude(env, system, user)), model: "Claude" };
-  }
+  const parsed = parseAnswer(raw);
+  return { ...parsed, model, links: sourceLinks(parsed.sources, ctx?.labels || {}, found.chunks, headings) };
 }

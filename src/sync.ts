@@ -6,13 +6,14 @@
 
 import type { Campaign } from "./config";
 import { searchFor, type Env } from "./env";
-import { Budget, OutOfBudget, pageText, queryAll, type Row } from "./notion";
+import { Budget, OutOfBudget, pageText, queryAll, type Heading, type Row } from "./notion";
 
 type Kind = "journal" | "wiki";
 
 interface PageState {
   edited: string;
   itemId?: string;
+  headings?: Heading[]; // section headings, for linking cards to the right spot
 }
 
 interface SyncState {
@@ -20,11 +21,17 @@ interface SyncState {
   total?: number; // pages in Notion at the last sync
 }
 
-// How much of the campaign is loaded, for the "still loading" note on cards.
-export async function loadProgress(env: Env, c: Campaign): Promise<{ loaded: number; total: number } | null> {
+export interface CampaignStatus {
+  progress: { loaded: number; total: number } | null; // for the "still loading" note
+  headings: Record<string, Heading[]>; // page id (no dashes) -> its section headings
+}
+
+export async function loadStatus(env: Env, c: Campaign): Promise<CampaignStatus> {
   const state = await env.LORE.get<SyncState>(`state:${c.id}`, "json");
-  if (!state?.total) return null;
-  return { loaded: Object.keys(state.pages).length, total: state.total };
+  const headings: Record<string, Heading[]> = {};
+  for (const [id, ps] of Object.entries(state?.pages || {})) if (ps.headings) headings[id.replace(/-/g, "")] = ps.headings;
+  const progress = state?.total ? { loaded: Object.keys(state.pages).length, total: state.total } : null;
+  return { progress, headings };
 }
 
 // Small always-included context: who/what exists and which session is which.
@@ -117,13 +124,18 @@ export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: nu
   }
 
   // New or edited pages, journals first.
-  const todo = entries.filter((e) => state.pages[e.row.id]?.edited !== e.row.edited);
+  // New, edited, or indexed before section links existed.
+  const todo = entries.filter((e) => {
+    const ps = state.pages[e.row.id];
+    return ps?.edited !== e.row.edited || ps.headings === undefined;
+  });
   let indexed = 0;
   let note: string | undefined;
   try {
     for (const e of todo) {
       if (indexed >= limit) break;
-      const body = await pageText(env.NOTION_TOKEN, budget, e.row.id);
+      const headings: Heading[] = [];
+      const body = await pageText(env.NOTION_TOKEN, budget, e.row.id, 0, headings);
       const prev = state.pages[e.row.id];
       if (prev?.itemId) await search.items.delete(prev.itemId).catch(() => {});
       let itemId: string | undefined;
@@ -131,7 +143,7 @@ export async function syncCampaign(env: Env, c: Campaign): Promise<{ indexed: nu
         const res = await search.items.upload(itemKey(e.kind, e.row.id), documentText(e.kind, e.row, body));
         itemId = res.id;
       }
-      state.pages[e.row.id] = { edited: e.row.edited, itemId };
+      state.pages[e.row.id] = { edited: e.row.edited, itemId, headings };
       indexed++;
       dirty = true;
     }

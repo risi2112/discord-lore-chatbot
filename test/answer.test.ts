@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { answer, buildUserMessage, extractText, parseAnswer } from "../src/answer";
+import { answer, buildUserMessage, extractText, parseAnswer, sourceLinks } from "../src/answer";
 import { CAMPAIGNS, playerColor } from "../src/config";
 import { COMMANDS } from "../src/discord";
 import worker from "../src/index";
@@ -141,8 +141,9 @@ test("/ask in a linked channel defers, then edits in the answer", async () => {
     const card = edited.embeds[0];
     assert.equal(card.author.name, "June asked: Where was the log?");
     assert.equal(card.title, "Davian's delivery log");
-    assert.equal(card.description, "On the desk in Davian's room.");
-    assert.equal(card.footer.text, "Sources: Session 20: Just a Druid");
+    assert.equal(card.description, "On the desk in Davian's room.\n\n[Session 20: Just a Druid](https://www.notion.so/abc)");
+    assert.equal(card.url, "https://www.notion.so/abc");
+    assert.equal(card.footer, undefined);
     assert.equal(card.color, playerColor("4242"));
     assert.deepEqual(edited.allowed_mentions, { parse: [] });
     assert.equal(logged.parent.data_source_id, "log-ds");
@@ -214,4 +215,25 @@ test("sets the bot picture and app icon once", async () => {
   await ensureBranding(env);
   await ensureBranding(env);
   assert.equal(patched.length, 2);
+});
+
+test("source links point at the right page and section", () => {
+  const labels = {
+    "journal-1111.md": "Session 17: Black Water, Blind Rage, and a Daughter Returned",
+    "journal-2222.md": "Session 18: Arrival at the Winery",
+    "wiki-3333.md": "Wiki: Bildreth",
+  };
+  const chunks = [
+    { key: "journal-1111.md", text: "Some text\n## At the Lake\nVergil shoved the old man." },
+    { key: "wiki-3333.md", text: "Bildreth runs the inn." },
+  ];
+  const headings = { "1111": [{ text: "Arrival", id: "aaa" }, { text: "At the Lake", id: "bbb" }] };
+  const links = sourceLinks("Session 17: Black Water, Blind Rage, and a Daughter Returned, Wiki: Bildreth", labels, chunks, headings);
+  assert.deepEqual(links, [
+    { label: "Session 17: Black Water, Blind Rage, and a Daughter Returned", url: "https://www.notion.so/1111#bbb" },
+    { label: "Wiki: Bildreth", url: "https://www.notion.so/3333" },
+  ]);
+  // A bare session number still finds its page.
+  assert.equal(sourceLinks("Session 18", labels, [], {})[0].url, "https://www.notion.so/2222");
+  assert.deepEqual(sourceLinks("", labels, chunks, headings), []);
 });

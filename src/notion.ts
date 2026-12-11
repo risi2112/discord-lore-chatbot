@@ -136,8 +136,14 @@ export function blockToLine(b: any): string | null {
   }
 }
 
+export interface Heading {
+  text: string;
+  id: string; // block id, used to link straight to this section
+}
+
 // Plain text of a page's body, following nested blocks a few levels deep.
-export async function pageText(token: string, budget: Budget, pageId: string, depth = 0): Promise<string> {
+// Section headings are also collected into `headings` when it's given.
+export async function pageText(token: string, budget: Budget, pageId: string, depth = 0, headings?: Heading[]): Promise<string> {
   const lines: string[] = [];
   let cursor: string | undefined;
   do {
@@ -147,8 +153,12 @@ export async function pageText(token: string, budget: Budget, pageId: string, de
     for (const b of res.results || []) {
       const line = blockToLine(b);
       if (line !== null) lines.push(line);
+      if (headings && /^heading_[123]$/.test(b.type)) {
+        const text = richText(b[b.type]?.rich_text).trim();
+        if (text) headings.push({ text, id: String(b.id).replace(/-/g, "") });
+      }
       if (b.has_children && depth < 2 && CONTAINERS.has(b.type)) {
-        const inner = await pageText(token, budget, b.id, depth + 1);
+        const inner = await pageText(token, budget, b.id, depth + 1, headings);
         if (inner) lines.push(inner);
       }
     }

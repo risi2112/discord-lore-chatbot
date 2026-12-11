@@ -3,7 +3,7 @@ import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, NOT_FOUND_COLOR, campaignForC
 import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
-import { loadProgress, syncCampaign } from "./sync";
+import { loadStatus, syncCampaign } from "./sync";
 
 function adminOk(req: Request, env: Env): boolean {
   const key = new URL(req.url).searchParams.get("key");
@@ -82,7 +82,9 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
         let embed: Embed;
         let log = { answer: "", sources: "", answeredBy: "Failed" };
         try {
-          const [a, progress] = await Promise.all([answer(env, campaign, question), loadProgress(env, campaign).catch(() => null)]);
+          const status = await loadStatus(env, campaign).catch(() => ({ progress: null, headings: {} }));
+          const a = await answer(env, campaign, question, status.headings);
+          const progress = status.progress;
           const loading =
             progress && progress.loaded < progress.total ? ` · Journal still loading (${progress.loaded} of ${progress.total} pages)` : "";
           embed = {
@@ -92,6 +94,12 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
             color: playerColor(userId),
             footer: { text: clip((a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki") + loading, 2000) },
           };
+          if (a.links.length) {
+            // Title opens the main source; each source is a link to its page and section.
+            embed.url = a.links[0].url;
+            embed.description = clip(`${a.body}\n\n${a.links.map((l) => `[${l.label}](${l.url})`).join(" · ")}`, 4000);
+            embed.footer = loading ? { text: loading.replace(/^ · /, "") } : undefined;
+          }
           if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
           log = { answer: a.body, sources: a.sources, answeredBy: a.model };
         } catch (err) {

@@ -36,6 +36,7 @@ export function clip(text: string, max = 2000): string {
 export interface Embed {
   author?: { name: string };
   title?: string;
+  url?: string; // makes the title a link
   description?: string;
   color?: number;
   footer?: { text: string };

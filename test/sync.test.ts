@@ -46,8 +46,10 @@ test("pageText follows pagination and nested toggles, and respects the budget", 
     if (url.includes("/blocks/tog/children")) return jsonRes({ results: [para("Inside")], has_more: false });
   });
   restore = m.restore;
-  const text = await pageText("t", new Budget(10), "page");
+  const heads: any[] = [];
+  const text = await pageText("t", new Budget(10), "page", 0, heads);
   assert.equal(text, "First\nSecret toggle\nInside\nLast");
+  assert.deepEqual(heads, []);
   assert.equal(m.calls[0].init.headers && (m.calls[0].init.headers as any)["Notion-Version"], "2025-09-03");
 
   await assert.rejects(pageText("t", new Budget(1), "page"), OutOfBudget);
