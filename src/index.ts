@@ -87,7 +87,10 @@ async function syncAll(env: Env, minute?: number, only?: string) {
   }
   const turn = minute ?? 0;
   const rotate = <T>(list: T[]) => (list.length ? [...list.slice(turn % list.length), ...list.slice(0, turn % list.length)] : list);
-  const order = [...rotate(loading), ...(minute === undefined || minute % CAUGHT_UP_EVERY_MINUTES === 0 ? caughtUp : [])];
+  // On check minutes the caught-up campaigns go first: their check is cheap, and otherwise
+  // a long first load elsewhere would hold back edits (or a newly added wiki) until it ends.
+  const checkCaughtUp = minute === undefined || minute % CAUGHT_UP_EVERY_MINUTES === 0;
+  const order = checkCaughtUp ? [...caughtUp, ...rotate(loading)] : rotate(loading);
 
   for (const c of order) {
     if (pagesLeft <= 0 || budget.used >= budget.limit - 4) break;
