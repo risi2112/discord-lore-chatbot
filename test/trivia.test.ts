@@ -55,7 +55,8 @@ function world(opts: { approved?: any[] } = {}) {
       approved = [];
       return jsonRes({});
     }
-    if (url.endsWith(`/channels/${TEST_CHANNEL}/messages`)) return jsonRes({ id: "msg1", guild_id: "g1" });
+    if (url.endsWith(`/channels/${TEST_CHANNEL}/messages`)) return jsonRes({ id: "msg1" });
+    if (url.endsWith(`/channels/${TEST_CHANNEL}`)) return jsonRes({ id: TEST_CHANNEL, guild_id: "g1" });
     if (url.endsWith(`/messages/msg1/threads`)) return jsonRes({ id: "thread1" });
     if (url.includes("/channels/thread1/messages")) return jsonRes({ id: `t${++n}` });
     if (url.includes("/messages/msg1") && init.method === "PATCH") return jsonRes({ id: "msg1" });

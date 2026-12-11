@@ -307,7 +307,15 @@ async function postDraft(env: Env, page: any): Promise<number> {
     console.error("trivia thread failed", why(err)); // the pre-game step tries again
   }
 
-  const url = `https://discord.com/channels/${posted.guild_id ?? campaign.guildId ?? "@me"}/${game.channelId}/${game.messageId}`;
+  // Message replies don't carry the server id, so look it up from the channel for the link.
+  let guildId: string | undefined = posted.guild_id ?? campaign.guildId;
+  if (!guildId) {
+    calls++;
+    guildId = await discord(env, `/channels/${game.channelId}`, "GET")
+      .then((ch: any) => ch?.guild_id)
+      .catch(() => undefined);
+  }
+  const url = `https://discord.com/channels/${guildId ?? "@me"}/${game.channelId}/${game.messageId}`;
   await env.LORE.put(postedKey(row.id), url, { expirationTtl: KEEP_SECONDS });
   await saveGame(env, game);
   await setOpen(env, [...(await getOpen(env)).filter((id) => id !== game.id), game.id]);
