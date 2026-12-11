@@ -37,7 +37,6 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "2ad47c77-cb6b-8188-a6b2-000b15ec8417", // CoS Journals 2
     wikiDataSource: "99447c77-cb6b-820e-8858-0713969d0693", // CoS 2 Campaign Wiki
     logName: "CoS 2",
-    mascot: "raven-256.png",
   },
 ];
 
