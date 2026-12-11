@@ -1,6 +1,7 @@
 import { answer } from "./answer";
-import { CAMPAIGNS, campaignForChannel } from "./config";
-import { EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, verifyDiscordRequest } from "./discord";
+import { CAMPAIGNS, NOT_FOUND_COLOR, campaignForChannel, playerColor } from "./config";
+import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, verifyDiscordRequest, type Embed } from "./discord";
+import { logQuestion } from "./notion";
 import type { Env } from "./env";
 import { syncCampaign } from "./sync";
 
@@ -11,7 +12,7 @@ function adminOk(req: Request, env: Env): boolean {
 
 // Registers /ask with Discord the first time the schedule runs (and again
 // whenever COMMANDS_VERSION changes), so no manual step is needed.
-const COMMANDS_VERSION = "1";
+const COMMANDS_VERSION = "2"; // bump when COMMANDS change
 
 export async function ensureCommands(env: Env): Promise<void> {
   if (!env.DISCORD_BOT_TOKEN) return;
@@ -46,7 +47,7 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
   const interaction = JSON.parse(body);
   if (interaction.type === InteractionType.PING) return json({ type: ResponseType.PONG });
 
-  if (interaction.type === InteractionType.APPLICATION_COMMAND && interaction.data?.name === "ask") {
+  if (interaction.type === InteractionType.APPLICATION_COMMAND && (COMMAND_NAMES as readonly string[]).includes(interaction.data?.name)) {
     const channelId: string | undefined = interaction.channel_id ?? interaction.channel?.id;
     const campaign = campaignForChannel(channelId);
     if (!campaign) {
@@ -60,20 +61,44 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
     }
 
     const question = String(interaction.data.options?.find((o: any) => o.name === "question")?.value ?? "").trim();
+    const userId: string | undefined = interaction.member?.user?.id ?? interaction.user?.id;
     const user = interaction.member?.nick || interaction.member?.user?.global_name || interaction.member?.user?.username || "Someone";
 
     // Discord needs a reply within 3 seconds: say "thinking" now, answer after.
     ctx.waitUntil(
       (async () => {
-        let reply: string;
+        const author = { name: clip(`${user} asked: ${question}`, 256) };
+        let embed: Embed;
+        let log = { answer: "", sources: "", answeredBy: "Failed" };
         try {
-          reply = await answer(env, campaign, question);
+          const a = await answer(env, campaign, question);
+          embed = {
+            author,
+            title: clip(a.title || "From the party journal", 256),
+            description: clip(a.body, 4000),
+            color: playerColor(userId),
+            footer: { text: clip(a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki", 2000) },
+          };
+          log = { answer: a.body, sources: a.sources, answeredBy: a.model };
         } catch (err) {
           console.error("answer failed", err);
-          reply = "I couldn't reach my notes just now. Try again in a minute, or ask the DM.";
+          embed = {
+            author,
+            title: "Couldn't reach the journal",
+            description: "Try again in a minute, or ask Arri.",
+            color: NOT_FOUND_COLOR,
+          };
+          log.answer = String(err instanceof Error ? err.message : err);
         }
-        const header = `**${user} asked:** ${clip(question, 300)}\n\n`;
-        await editOriginal(env.DISCORD_APPLICATION_ID, interaction.token, header + reply);
+        await editOriginal(env.DISCORD_APPLICATION_ID, interaction.token, { embeds: [embed] });
+        if (env.LOG_DATA_SOURCE && env.NOTION_TOKEN) {
+          await logQuestion(env.NOTION_TOKEN, env.LOG_DATA_SOURCE, {
+            question,
+            askedBy: user,
+            campaign: campaign.logName,
+            ...log,
+          }).catch((err) => console.error("Notion log failed", err));
+        }
       })(),
     );
     return json({ type: ResponseType.DEFERRED_MESSAGE });

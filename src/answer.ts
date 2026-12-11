@@ -9,14 +9,49 @@ const WORKERS_AI_TIMEOUT_MS = 18_000;
 export function systemPrompt(c: Campaign): string {
   return `${PERSONA}
 
-You answer players' questions about the "${c.name}" campaign using ONLY the campaign notes provided: session recaps and the player wiki. These notes contain only what the player characters know.
+You answer players' questions about the "${c.name}" campaign using ONLY the campaign notes provided: session recaps and the player wiki. These notes contain only what the player characters know. Players are usually mid-game, so be quick and concise.
 
 Rules:
-- Answer only from the notes. If the notes don't cover it, say you can't find it in the recaps and suggest asking the DM. Never guess or fill gaps with knowledge of the published adventure.
+- Answer only from the notes. Never guess or fill gaps with knowledge of the published adventure.
 - Never speculate about secrets, future events, or what an NPC or villain is "really" up to beyond what the notes say.
-- Cite where the answer comes from in parentheses, e.g. (Session 12: The Hanging Bell) or (Wiki: Ireena).
-- Keep it short: 1 to 4 sentences, or a few bullets for lists. Discord markdown is fine. No headings.
-- If the question is ambiguous (two NPCs with similar names, say), give the most likely answer and mention the other.`;
+- Natural, plain wording. 1 to 3 short sentences. When the answer is a list of things (items, NPCs, places), use "- " bullets instead.
+- If the question is ambiguous (two NPCs with similar names, say), give the most likely answer and mention the other.
+
+Reply in exactly this format, nothing before or after:
+TITLE: <2 to 5 word heading naming the subject>
+<the answer>
+SOURCES: <where it came from, comma-separated, e.g. Session 12: The Hanging Bell, Wiki: Ireena>
+
+If the notes don't cover it, reply:
+TITLE: Not in the journal
+Nothing in the journal about <subject> yet. Ask Arri.
+SOURCES: none`;
+}
+
+export interface ParsedAnswer {
+  title: string;
+  body: string;
+  sources: string;
+  found: boolean;
+}
+
+export function parseAnswer(raw: string): ParsedAnswer {
+  const lines = raw.replace(/\r/g, "").trim().split("\n");
+  let title = "";
+  let sources = "";
+  const body: string[] = [];
+  for (const line of lines) {
+    const t = line.trim();
+    const mTitle = t.match(/^\**\s*TITLE\s*:\s*\**\s*(.*?)\**$/i);
+    const mSrc = t.match(/^\**\s*SOURCES?\s*:\s*\**\s*(.*?)\**$/i);
+    if (mTitle && !title) title = mTitle[1].trim();
+    else if (mSrc) sources = mSrc[1].trim();
+    else body.push(line);
+  }
+  const text = body.join("\n").trim() || raw.trim();
+  const noSources = !sources || /^none\.?$/i.test(sources);
+  const found = !(noSources && /not in the journal|nothing in the journal/i.test(title + " " + text));
+  return { title: title.replace(/^#+\s*/, ""), body: text, sources: noSources ? "" : sources, found };
 }
 
 export function buildUserMessage(question: string, ctx: CampaignContext | null, excerpts: string): string {
@@ -122,18 +157,23 @@ async function askClaude(env: Env, system: string, user: string): Promise<string
   return text;
 }
 
-export async function answer(env: Env, c: Campaign, question: string): Promise<string> {
+export interface Answer extends ParsedAnswer {
+  model: "Free model" | "Claude";
+}
+
+export async function answer(env: Env, c: Campaign, question: string): Promise<Answer> {
   const ctx = await env.LORE.get<CampaignContext>(`context:${c.id}`, "json");
   const excerpts = await retrieve(env, c, question, ctx);
   const system = systemPrompt(c);
   const user = buildUserMessage(question, ctx, excerpts);
 
-  if ((env.ANSWER_MODEL || "workers-ai") === "claude") return askClaude(env, system, user);
-
+  if ((env.ANSWER_MODEL || "workers-ai") === "claude") {
+    return { ...parseAnswer(await askClaude(env, system, user)), model: "Claude" };
+  }
   try {
-    return await askWorkersAI(env, system, user);
+    return { ...parseAnswer(await askWorkersAI(env, system, user)), model: "Free model" };
   } catch (err) {
     console.warn("Workers AI failed, falling back to Claude:", err);
-    return askClaude(env, system, user);
+    return { ...parseAnswer(await askClaude(env, system, user)), model: "Claude" };
   }
 }

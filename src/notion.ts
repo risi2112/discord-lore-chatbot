@@ -156,3 +156,28 @@ export async function pageText(token: string, budget: Budget, pageId: string, de
   } while (cursor);
   return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+// Backup copy of every question and answer, in the Arri Helper Log database.
+export async function logQuestion(
+  token: string,
+  dataSourceId: string,
+  entry: { question: string; answer: string; askedBy: string; campaign: string; sources: string; answeredBy: string },
+): Promise<void> {
+  const text = (s: string) => [{ type: "text", text: { content: s.slice(0, 2000) } }];
+  const res = await fetch(`${API}/pages`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Notion-Version": NOTION_VERSION, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      parent: { type: "data_source_id", data_source_id: dataSourceId },
+      properties: {
+        Question: { title: text(entry.question) },
+        Answer: { rich_text: text(entry.answer) },
+        "Asked by": { rich_text: text(entry.askedBy) },
+        Campaign: { select: { name: entry.campaign } },
+        Sources: { rich_text: text(entry.sources) },
+        "Answered by": { select: { name: entry.answeredBy } },
+      },
+    }),
+  });
+  if (!res.ok) throw new Error(`Notion log ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}

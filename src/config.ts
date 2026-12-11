@@ -17,6 +17,7 @@ export interface Campaign {
   searchBinding: string;
   journalsDataSource: string;
   wikiDataSource?: string;
+  logName: string; // the Campaign option in the Arri Helper Log database
 }
 
 export const CAMPAIGNS: Campaign[] = [
@@ -29,12 +30,43 @@ export const CAMPAIGNS: Campaign[] = [
     searchBinding: "SEARCH_COS2",
     journalsDataSource: "2ad47c77-cb6b-8188-a6b2-000b15ec8417", // CoS Journals 2
     wikiDataSource: "99447c77-cb6b-820e-8858-0713969d0693", // CoS 2 Campaign Wiki
+    logName: "CoS 2",
   },
 ];
 
 // How the bot talks. Edit freely.
 export const PERSONA = `You are Arri Helper, the party's lore keeper on Discord.
-Tone: friendly and brief, like a well-read party member flipping through the journal.`;
+Tone: natural and concise, like a party member who keeps good notes. No flourishes.`;
+
+// Card stripe for errors.
+export const NOT_FOUND_COLOR = 0x878787;
+
+// Each player's cards get their own stripe color so they can spot their
+// answers while scrolling. Colors are picked automatically from the player's
+// Discord user ID (always the same for that player). To choose a color for
+// someone, add their Discord user ID here, e.g. "123456789012345678": 0x1d9e75.
+export const PLAYER_COLORS: Record<string, number> = {};
+
+const PALETTE = [
+  0xe24b4a, // red
+  0xef9f27, // amber
+  0x1d9e75, // teal
+  0x378add, // blue
+  0x7f77dd, // purple
+  0xd4537e, // pink
+  0x639922, // green
+  0xd85a30, // coral
+  0x5dcaa5, // mint
+  0xed93b1, // rose
+];
+
+export function playerColor(userId: string | undefined): number {
+  if (!userId) return NOT_FOUND_COLOR;
+  if (PLAYER_COLORS[userId] !== undefined) return PLAYER_COLORS[userId];
+  let h = 0;
+  for (const ch of userId) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
 
 export function campaignForChannel(channelId: string | undefined): Campaign | undefined {
   if (!channelId) return undefined;

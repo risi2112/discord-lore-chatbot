@@ -31,7 +31,9 @@
     "WORKERS_AI_MODEL": "@cf/openai/gpt-oss-120b",
     "CLAUDE_MODEL": "claude-haiku-5-5",
     // Pages indexed per run. Lower it if the logs show "exceeded CPU".
-    "MAX_PAGES_PER_SYNC": "5"
+    "MAX_PAGES_PER_SYNC": "5",
+    // Notion "Arri Helper Log" database: every question and answer is copied here.
+    "LOG_DATA_SOURCE": "43347c77-cb6b-8157-a0c7-000b4fc7af8c"
   },
 
   "observability": { "enabled": true }

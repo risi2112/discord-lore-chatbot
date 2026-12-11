@@ -33,32 +33,44 @@ export function clip(text: string, max = 2000): string {
   return text.length <= max ? text : text.slice(0, max - 1) + "…";
 }
 
-export async function editOriginal(applicationId: string, token: string, content: string): Promise<void> {
+export interface Embed {
+  author?: { name: string };
+  title?: string;
+  description?: string;
+  color?: number;
+  footer?: { text: string };
+}
+
+export async function editOriginal(applicationId: string, token: string, message: { content?: string; embeds?: Embed[] }): Promise<void> {
+  const body: Record<string, unknown> = { allowed_mentions: { parse: [] } };
+  if (message.content !== undefined) body.content = clip(message.content);
+  if (message.embeds) body.embeds = message.embeds;
   const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ content: clip(content), allowed_mentions: { parse: [] } }),
+    body: JSON.stringify(body),
   });
   if (!res.ok) console.error("Discord edit failed", res.status, await res.text());
 }
 
-export const COMMANDS = [
-  {
-    name: "ask",
-    description: "Ask the lore keeper about your campaign",
-    type: 1,
-    dm_permission: false,
-    options: [
-      {
-        type: 3, // string
-        name: "question",
-        description: "What do you want to know?",
-        required: true,
-        max_length: 300,
-      },
-    ],
-  },
-];
+// Three names for the same command, so players find it however they type.
+export const COMMAND_NAMES = ["ask", "q", "helper"] as const;
+
+export const COMMANDS = COMMAND_NAMES.map((name) => ({
+  name,
+  description: "Ask the party journal a question",
+  type: 1,
+  dm_permission: false,
+  options: [
+    {
+      type: 3, // string
+      name: "question",
+      description: "What do you want to know?",
+      required: true,
+      max_length: 300,
+    },
+  ],
+}));
 
 export async function registerCommands(applicationId: string, botToken: string): Promise<Response> {
   return fetch(`${DISCORD_API}/applications/${applicationId}/commands`, {

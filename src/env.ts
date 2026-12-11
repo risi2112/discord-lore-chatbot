@@ -42,6 +42,7 @@ export interface Env {
   WORKERS_AI_MODEL?: string;
   CLAUDE_MODEL?: string;
   MAX_PAGES_PER_SYNC?: string;
+  LOG_DATA_SOURCE?: string; // Notion "Arri Helper Log" data source; empty = no logging
 
   // AI Search instances, one per campaign, looked up by name from config.ts
   [binding: string]: unknown;

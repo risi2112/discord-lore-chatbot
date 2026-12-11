@@ -14,6 +14,9 @@ A Discord lore keeper for your campaigns. Players type `/ask` in their table's c
 - Discord: app **Arri Helper** in Arri's D&D Universe; test channel **#ask-the-journal** (private)
 - Notion: connection **Arri Helper** (read-only) with access to CoS Journals 2 and CoS 2 Campaign Wiki only
 - Cloudflare: AI Search instance `cos2-lore`, KV namespace `arri-helper-lore`
+- Commands: `/ask`, `/q` and `/helper` all do the same thing
+- Answers are cards: the player's question on top, a short title, the answer (bullets for lists), and the sources at the bottom. Each player's cards have their own stripe color (set one by hand in `PLAYER_COLORS` in `src/config.ts`)
+- Backup: every question and answer is copied to the **Arri Helper Log** database in Notion (TTRPG page). The Notion connection can insert pages there; it can't edit anything
 
 ---
 

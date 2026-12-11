@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { answer, buildUserMessage, extractText } from "../src/answer";
-import { CAMPAIGNS } from "../src/config";
+import { answer, buildUserMessage, extractText, parseAnswer } from "../src/answer";
+import { CAMPAIGNS, playerColor } from "../src/config";
+import { COMMANDS } from "../src/discord";
 import worker from "../src/index";
 import { FakeKV, FakeSearch, jsonRes, mockFetch } from "./helpers";
 
@@ -32,10 +33,13 @@ test("prompt carries the index, cited excerpts and the question", async () => {
   let seen: any;
   const { env, search } = makeEnv(async (_m, input) => {
     seen = input;
-    return { response: "It was in Davian's room (Session 20: Just a Druid)." };
+    return { response: "TITLE: Delivery log\nIt was in Davian's room.\nSOURCES: Session 20: Just a Druid" };
   });
   const out = await answer(env, c, "Where was the delivery log?");
-  assert.match(out, /Davian's room/);
+  assert.equal(out.title, "Delivery log");
+  assert.match(out.body, /Davian's room/);
+  assert.equal(out.sources, "Session 20: Just a Druid");
+  assert.equal(out.model, "Free model");
   assert.equal(search.lastSearch.query, "Where was the delivery log?");
   const user = seen.messages[1].content as string;
   assert.match(user, /\[Session 20: Just a Druid\]\nVergil found/);
@@ -51,11 +55,13 @@ test("falls back to Claude when the free model fails", async () => {
     if (url === "https://api.anthropic.com/v1/messages") {
       const body = JSON.parse(String(init.body));
       assert.equal(body.model, "claude-haiku-5-5");
-      return jsonRes({ content: [{ type: "text", text: "From Claude." }] });
+      return jsonRes({ content: [{ type: "text", text: "TITLE: Davian\nFrom Claude.\nSOURCES: Wiki: Davian" }] });
     }
   });
   restore = m.restore;
-  assert.equal(await answer(env, c, "Who is Davian?"), "From Claude.");
+  const out = await answer(env, c, "Who is Davian?");
+  assert.equal(out.body, "From Claude.");
+  assert.equal(out.model, "Claude");
 });
 
 test("buildUserMessage copes with an empty index", () => {
@@ -103,28 +109,46 @@ test("/ask in an unlinked channel tells you the channel ID privately", async () 
 test("/ask in a linked channel defers, then edits in the answer", async () => {
   c.channelIds.push("123");
   try {
-    const { env } = makeEnv(async () => ({ response: "The log was on the desk (Session 20: Just a Druid)." }));
+    const { env } = makeEnv(async () => ({ response: "TITLE: Davian's delivery log\nOn the desk in Davian's room.\nSOURCES: Session 20: Just a Druid" }));
     const { req, pub } = await signed({
       type: 2,
       token: "tok",
       channel_id: "123",
-      member: { user: { username: "june_player", global_name: "June" } },
+      member: { user: { id: "4242", username: "june_player", global_name: "June" } },
       data: { name: "ask", options: [{ name: "question", value: "Where was the log?" }] },
     });
     let edited: any;
+    let logged: any;
     const m = mockFetch((url, init) => {
       if (url === "https://discord.com/api/v10/webhooks/app/tok/messages/@original" && init.method === "PATCH") {
         edited = JSON.parse(String(init.body));
         return new Response(null, { status: 200 });
       }
+      if (url === "https://api.notion.com/v1/pages" && init.method === "POST") {
+        logged = JSON.parse(String(init.body));
+        return jsonRes({ id: "p" });
+      }
     });
     restore = m.restore;
     const { ctx, pending } = ctxStub();
-    const res = await worker.fetch(req, { ...env, DISCORD_PUBLIC_KEY: pub, DISCORD_APPLICATION_ID: "app" }, ctx);
+    const res = await worker.fetch(
+      req,
+      { ...env, DISCORD_PUBLIC_KEY: pub, DISCORD_APPLICATION_ID: "app", NOTION_TOKEN: "n", LOG_DATA_SOURCE: "log-ds" },
+      ctx,
+    );
     assert.deepEqual(await res.json(), { type: 5 });
     await Promise.all(pending);
-    assert.match(edited.content, /^\*\*June asked:\*\* Where was the log\?\n\nThe log was on the desk/);
+    const card = edited.embeds[0];
+    assert.equal(card.author.name, "June asked: Where was the log?");
+    assert.equal(card.title, "Davian's delivery log");
+    assert.equal(card.description, "On the desk in Davian's room.");
+    assert.equal(card.footer.text, "Sources: Session 20: Just a Druid");
+    assert.equal(card.color, playerColor("4242"));
     assert.deepEqual(edited.allowed_mentions, { parse: [] });
+    assert.equal(logged.parent.data_source_id, "log-ds");
+    assert.equal(logged.properties.Question.title[0].text.content, "Where was the log?");
+    assert.equal(logged.properties.Campaign.select.name, "CoS 2");
+    assert.equal(logged.properties["Answered by"].select.name, "Free model");
   } finally {
     c.channelIds.pop();
   }
@@ -150,4 +174,22 @@ test("registers /ask once on the schedule", async () => {
   await ensureCommands(env);
   await ensureCommands(env);
   assert.equal(puts, 1);
+});
+
+test("parseAnswer reads title, bullets, sources and not-found replies", () => {
+  const a = parseAnswer("TITLE: Wagon haul\n- Two barrels\n- A crowbar\nSOURCES: Session 19: Arrival at the Winery");
+  assert.deepEqual([a.title, a.body, a.sources, a.found], ["Wagon haul", "- Two barrels\n- A crowbar", "Session 19: Arrival at the Winery", true]);
+  const n = parseAnswer("TITLE: Not in the journal\nNothing in the journal about Baba Lysaga yet. Ask Arri.\nSOURCES: none");
+  assert.equal(n.found, false);
+  assert.equal(n.sources, "");
+  const loose = parseAnswer("**TITLE:** Ireena\nShe's the burgomaster's daughter.\n**SOURCES:** Wiki: Ireena");
+  assert.deepEqual([loose.title, loose.sources], ["Ireena", "Wiki: Ireena"]);
+  assert.equal(parseAnswer("Just text, no format").body, "Just text, no format");
+});
+
+test("players keep the same card color, and there are three command names", () => {
+  assert.equal(playerColor("111"), playerColor("111"));
+  const colors = new Set(["1", "22", "333", "4444", "55555", "666666"].map(playerColor));
+  assert.ok(colors.size >= 4);
+  assert.deepEqual(COMMANDS.map((x) => x.name), ["ask", "q", "helper"]);
 });
