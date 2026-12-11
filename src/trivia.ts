@@ -11,7 +11,7 @@
 // - 30 minutes before the game, answers close and the thread pings everyone who's in.
 //   That is the only ping.
 
-import { CAMPAIGNS, type Campaign } from "./config";
+import { CAMPAIGNS, SEED_D6S, type Campaign } from "./config";
 import { EPHEMERAL, ResponseType, clip, json, startThread } from "./discord";
 import type { Env } from "./env";
 import { propValue, richText } from "./notion";
@@ -67,7 +67,7 @@ const touchKey = (id: string) => `trivia:touch:${id}`;
 const postedKey = (pageId: string) => `trivia:posted:${pageId}`;
 const d6Key = (campaign: string, user: string) => `trivia:d6:${campaign}:${user}`;
 const charKey = (campaign: string, user: string) => `trivia:char:${campaign}:${user}`;
-const headingKey = (pageId: string) => `trivia:heading:${pageId}`;
+const seededKey = (id: string) => `trivia:seeded:${id}`;
 
 export const closeAt = (g: Pick<Game, "start">) => Date.parse(g.start) - CLOSE_BEFORE_MINUTES * 60_000;
 
@@ -428,14 +428,58 @@ export async function findCharacterPage(env: Env, campaign: Campaign, userId: st
 }
 
 async function addCheckbox(env: Env, pageId: string, label: string): Promise<string | undefined> {
+  const want = `Trivia d6 (${label})`;
+  // Reuse a checkbox that's already there (e.g. one added by hand), so there are no doubles.
+  const existing = await notion(env, `/blocks/${pageId}/children?page_size=100`);
+  const blocks: any[] = existing.results || [];
+  const found = blocks.find((b) => b.type === "to_do" && richText(b.to_do?.rich_text).trim() === want);
+  if (found) return found.id;
+  const hasHeading = blocks.some((b) => /^heading_/.test(b.type ?? "") && /trivia d6s/i.test(richText(b[b.type]?.rich_text)));
   const children: unknown[] = [];
-  const hasHeading = await env.LORE.get(headingKey(pageId));
   if (!hasHeading) children.push({ object: "block", type: "heading_3", heading_3: { rich_text: text("Trivia d6s") } });
-  children.push({ object: "block", type: "to_do", to_do: { rich_text: text(`Trivia d6 (${label})`), checked: false } });
+  children.push({ object: "block", type: "to_do", to_do: { rich_text: text(want), checked: false } });
   const res = await notion(env, `/blocks/${pageId}/children`, "PATCH", { children });
-  if (!hasHeading) await env.LORE.put(headingKey(pageId), "1");
   const results = res.results || [];
   return results[results.length - 1]?.id;
+}
+
+// Hands out d6s won before the bot ran trivia (SEED_D6S in config.ts), once each.
+async function applySeeds(env: Env, campaignId: string, userId: string, names: string[], ctx: ExecutionContext) {
+  const lower = names.map((n) => n.trim().toLowerCase());
+  const mine = SEED_D6S.filter((s) => s.campaign === campaignId && s.names.some((n) => lower.includes(n.toLowerCase())));
+  if (!mine.length) return;
+  const fresh = [];
+  for (const s of mine) if (!(await env.LORE.get(seededKey(s.id)))) fresh.push(s);
+  if (!fresh.length) return;
+  const d6s = await loadD6s(env, campaignId, userId);
+  for (const s of fresh) if (!d6s.some((d) => d.id === s.id)) d6s.push({ id: s.id, label: s.label, used: false });
+  await saveD6s(env, campaignId, userId, d6s);
+  for (const s of fresh) await env.LORE.put(seededKey(s.id), userId);
+  const campaign = CAMPAIGNS.find((c) => c.id === campaignId);
+  if (campaign) ctx.waitUntil(linkCheckboxes(env, campaign, userId, names, fresh.map((s) => s.id)));
+}
+
+// Finds or adds the character-page checkbox for each of these d6s.
+async function linkCheckboxes(env: Env, campaign: Campaign, userId: string, names: string[], ids: string[]) {
+  try {
+    const pageId = await findCharacterPage(env, campaign, userId, names);
+    if (!pageId) return console.log("trivia: no character page for", userId, names.join(" / "));
+    for (const id of ids) {
+      const d6s = await loadD6s(env, campaign.id, userId);
+      const d = d6s.find((x) => x.id === id);
+      if (!d || d.blockId) continue;
+      const blockId = await addCheckbox(env, pageId, d.label);
+      if (!blockId) continue;
+      const latest = await loadD6s(env, campaign.id, userId);
+      const e = latest.find((x) => x.id === id);
+      if (!e) continue;
+      e.blockId = blockId;
+      await saveD6s(env, campaign.id, userId, latest);
+      if (e.used) await setCheckbox(env, blockId, true); // marked used before the checkbox was linked
+    }
+  } catch (err) {
+    console.error("trivia checkbox failed", why(err));
+  }
 }
 
 async function setCheckbox(env: Env, blockId: string, checked: boolean) {
@@ -450,20 +494,7 @@ async function afterWin(env: Env, g: Game, campaign: Campaign, userId: string, n
       allowed_mentions: { parse: [] },
     }).catch((err) => console.error("trivia thread note failed", why(err)));
   }
-  try {
-    const pageId = await findCharacterPage(env, campaign, userId, names);
-    if (!pageId) return console.log("trivia: no character page for", userId, names.join(" / "));
-    const blockId = await addCheckbox(env, pageId, g.label);
-    if (!blockId) return;
-    const d6s = await loadD6s(env, campaign.id, userId);
-    const d = d6s.find((x) => x.id === g.id);
-    if (!d) return;
-    d.blockId = blockId;
-    await saveD6s(env, campaign.id, userId, d6s);
-    if (d.used) await setCheckbox(env, blockId, true); // marked used before the checkbox existed
-  } catch (err) {
-    console.error("trivia checkbox failed", why(err));
-  }
+  await linkCheckboxes(env, campaign, userId, names, [g.id]);
 }
 
 // --- Button clicks ---
@@ -486,6 +517,7 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
     const g = await getGame(env, a);
     if (!g) return privately("This trivia isn't active anymore.");
     if (Date.now() >= closeAt(g)) return privately("Answers are closed for this game.");
+    await applySeeds(env, g.campaign, who.userId, who.names, ctx);
     if (await env.LORE.get(answerKey(g.id, who.userId))) return privately("You already answered. Tap **My d6** to see your d6s.");
     await env.LORE.put(answerKey(g.id, who.userId), b, { expirationTtl: KEEP_SECONDS });
     if (b !== g.answer) return privately("Not this time. Better luck next week!");
@@ -501,6 +533,7 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
   if (kind === "r") {
     const g = await getGame(env, a);
     if (!g) return privately("This game isn't active anymore.");
+    await applySeeds(env, g.campaign, who.userId, who.names, ctx);
     const s = (["in", "maybe", "out"].includes(b) ? b : "in") as Rsvp["s"];
     const rsvp: Rsvp = { s, n: who.name };
     await env.LORE.put(`${rsvpPrefix(g.id)}${who.userId}`, "1", { expirationTtl: KEEP_SECONDS, metadata: rsvp });
@@ -514,6 +547,7 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
 
   // My d6: tv:d:<campaign>
   if (kind === "d") {
+    await applySeeds(env, a, who.userId, who.names, ctx);
     return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, ...d6Card(a, await loadD6s(env, a, who.userId)) } });
   }
 

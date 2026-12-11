@@ -134,7 +134,7 @@ test("right answer: private d6 card, quiet thread note, checkbox on the characte
   const note = sent.find((s) => s.url.includes("/channels/thread1/messages"))!;
   assert.equal(note.body.content, "<@u1> earned a d6 🎲");
   assert.deepEqual(note.body.allowed_mentions, { parse: [] });
-  const todo = sent.find((s) => s.url.includes("/blocks/char-june/children"))!;
+  const todo = sent.find((s) => s.url.includes("/blocks/char-june/children") && s.method === "PATCH")!;
   assert.equal(todo.body.children[1].to_do.rich_text[0].text.content, "Trivia d6 (Thu Dec 17)");
   assert.equal((await loadD6s(e, "cos2", "u1"))[0].blockId, "todo1");
 
@@ -197,4 +197,40 @@ test("attendance updates the post; 30 minutes before, answers close and only pla
 test("rosterText and d6Card basics", () => {
   assert.equal(rosterText({}, false), "**Playing:** nobody yet");
   assert.match(d6Card("cos2", []).content, /don't have any d6s/);
+});
+
+test("d6s won before the bot are handed out once, reusing the checkboxes already on the page", async () => {
+  const patches: any[] = [];
+  const m = mockFetch((url, init) => {
+    if (url.includes("/data_sources/d3e47c77")) {
+      return jsonRes({ results: [{ id: "char-wray", properties: { Discord: { type: "rich_text", rich_text: [{ plain_text: "TheZ, The Z, thez76" }] } } }] });
+    }
+    if (url.includes("/blocks/char-wray/children") && init.method === "GET") {
+      return jsonRes({
+        results: [
+          { id: "h", type: "heading_3", heading_3: { rich_text: [{ plain_text: "Trivia d6s" }] } },
+          { id: "nov17", type: "to_do", to_do: { rich_text: [{ plain_text: "Trivia d6 (Tue Nov 17)" }] } },
+          { id: "dec1", type: "to_do", to_do: { rich_text: [{ plain_text: "Trivia d6 (Tue Dec 1)" }] } },
+        ],
+      });
+    }
+    if (init.method === "PATCH") {
+      patches.push(url);
+      return jsonRes({ results: [] });
+    }
+  });
+  restore = m.restore;
+  const e = env();
+  const thez = { id: "z1", global_name: "The Z", username: "thez76" };
+  const card = await click(e, "tv:d:toa2", thez);
+  assert.match(card.data.content, /1d6\*\* from Tue Nov 17\n🎲 \*\*1d6\*\* from Tue Dec 1/);
+  const d6s = await loadD6s(e, "toa2", "z1");
+  assert.deepEqual(d6s.map((d) => d.blockId), ["nov17", "dec1"]);
+  assert.deepEqual(patches, [], "no new checkboxes added");
+  // Only once.
+  await click(e, "tv:d:toa2", thez);
+  assert.equal((await loadD6s(e, "toa2", "z1")).length, 2);
+  // Someone else at the table gets nothing.
+  const other = await click(e, "tv:d:toa2", { id: "u9", global_name: "Bear", username: "bearman" });
+  assert.match(other.data.content, /don't have any d6s/);
 });

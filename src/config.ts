@@ -82,6 +82,22 @@ export const CAMPAIGNS: Campaign[] = [
   },
 ];
 
+// Trivia d6s won before the bot ran trivia (from Arri's Discord DMs: her check mark on
+// the answer, and no check from the player yet = unused). Each is given to the player
+// the first time they use a trivia button at that table. `names` are matched against
+// their Discord username, display name or server nickname. `label` must match the
+// checkbox text on their character page ("Trivia d6 (<label>)") so the bot reuses it.
+export interface SeedD6 {
+  id: string;
+  campaign: string;
+  names: string[];
+  label: string;
+}
+export const SEED_D6S: SeedD6[] = [
+  { id: "thez-toa2-nov17", campaign: "toa2", names: ["thez76"], label: "Tue Nov 17" },
+  { id: "thez-toa2-dec1", campaign: "toa2", names: ["thez76"], label: "Tue Dec 1" },
+];
+
 // How the bot talks. Edit freely.
 export const PERSONA = `You are the Lore Master, the party's lore keeper on Discord.
 Tone: natural and concise, like a party member who keeps good notes. No flourishes.`;
