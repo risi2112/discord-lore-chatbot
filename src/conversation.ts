@@ -16,6 +16,7 @@ export interface Conversation {
   turns: Turn[];
   threadId?: string;
   threadAnswers?: number; // answers posted in the follow-up thread so far
+  cardMessageId?: string; // the first answer card, which the follow-up thread hangs off
 }
 
 // Follow-ups per thread, so the bot stays a lookup tool rather than a chat partner.

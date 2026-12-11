@@ -76,7 +76,11 @@ test("a repeat question gets a private link to the earlier answer", async () => 
     const again = await ask(env, "who's ireena kolyana");
     assert.equal(again.type, 4);
     assert.equal(again.data.flags, 64);
+    assert.match(again.data.content, /asked earlier today/);
     assert.match(again.data.content, /https:\/\/discord\.com\/channels\/g1\/123\/m1/);
+    // The answer card itself comes along, with a Follow up button for the same conversation.
+    assert.match(again.data.embeds[0].description, /Ismark's sister/);
+    assert.equal(again.data.components[0].components[0].custom_id, posts[0].components[0].components[0].custom_id);
     assert.equal(posts.length, 1, "no second card");
     assert.equal(calls(), 1, "no second model call");
   } finally {

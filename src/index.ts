@@ -219,10 +219,18 @@ async function handleCommand(interaction: any, env: Env, ctx: ExecutionContext):
     stamp = await journalStamp(env, campaign);
     const earlier = await findRecentAnswer(env, where.channelId, question, context?.people, stamp).catch(() => undefined);
     if (earlier) {
-      return privately(
-        `That was answered <t:${Math.floor(earlier.at / 1000)}:R>: ${answerLink(earlier)}\n` +
-          `Use its **Follow up** button to ask more. If you meant something different, try asking it another way.`,
-      );
+      // Show the same card again, privately, with its Follow up button (the thread hangs off the original).
+      const card = earlier.embed ? [{ ...(earlier.embed as Embed), thumbnail: undefined }] : undefined;
+      return json({
+        type: ResponseType.MESSAGE,
+        data: {
+          flags: EPHEMERAL,
+          content: `This was asked earlier today (${answerLink(earlier)}). Here's the answer:`,
+          embeds: card,
+          components: card ? followUpButton(earlier.convId) : undefined,
+          allowed_mentions: { parse: [] },
+        },
+      });
     }
   }
 
@@ -258,6 +266,7 @@ async function handleCommand(interaction: any, env: Env, ctx: ExecutionContext):
       } else {
         messageId = await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], components, picture);
       }
+      if (messageId && !where.inThread && !conv.cardMessageId) conv.cardMessageId = messageId;
       await rememberTurn(env, convId, conv, question, log.answer, where.inThread);
       if (messageId && !where.inThread && where.channelId && log.answeredBy !== "Failed" && !/nothing in the journal/i.test(log.answer)) {
         const context = await env.LORE.get<CampaignContext>(`context:${campaign.id}`, "json").catch(() => null);
@@ -270,6 +279,7 @@ async function handleCommand(interaction: any, env: Env, ctx: ExecutionContext):
           convId,
           at: Date.now(),
           stamp: stamp || (await journalStamp(env, campaign)),
+          embed,
         }).catch((err) => console.error("recent save failed", err));
       }
       await logToNotion(env, campaign, question, asker, log);
@@ -325,13 +335,14 @@ function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext)
 
       // Which thread to answer in.
       let threadId = where.inThread ? where.channelId : conv.threadId;
-      if (!threadId && where.channelId && cardMessageId) {
+      const anchor = conv.cardMessageId || cardMessageId;
+      if (!threadId && where.channelId && anchor) {
         try {
-          threadId = await startThread(env.DISCORD_BOT_TOKEN, where.channelId, cardMessageId, conv.title || question);
+          threadId = await startThread(env.DISCORD_BOT_TOKEN, where.channelId, anchor, conv.title || question);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           // A thread opened from a message shares the message's id, so an existing one can be reused.
-          if (msg.includes("160004")) threadId = cardMessageId;
+          if (msg.includes("160004")) threadId = anchor;
           else {
             console.error("thread failed", msg);
             await tellAsker("Couldn't open a follow-up thread. Lore Master may need permission to create threads in this channel. Ask Arri.");

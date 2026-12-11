@@ -18,6 +18,7 @@ export interface RecentAnswer {
   convId: string;
   at: number; // ms
   stamp: string; // journal version when answered
+  embed?: unknown; // the answer card, shown again privately to whoever repeats the question
 }
 
 const recentKey = (channelId: string) => `recent:${channelId}`;
