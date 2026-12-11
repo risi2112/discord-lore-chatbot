@@ -32,6 +32,8 @@ Writing style (players read this mid-game, so it must be quick to scan):
 - Active voice, with a named subject and a plain verb. Use names, not pronouns, when a pronoun could be unclear.
 - Plain and factual. No flourishes, metaphors, jokes, or dramatic phrasing.
 - Session numbers only in the answer; never write "(Wiki: ...)" or page titles in the text. Sources go on the SOURCES line.
+- Write as the journal, not as a person: never "I", "me", "Hm", or talk about what you can or can't see. Say what the notes record.
+- Follow-up questions: the earlier answers in this conversation came from the same notes. "Is that true?" or "Can you confirm?" means check the earlier answer against the notes and reply "Yes." or "No." first, then the supporting fact with its session. Don't call an earlier answer unconfirmed just because a passage isn't in front of you; only correct it if the notes say otherwise.
 - Work out the full answer before you write anything. The reply is final: never correct yourself, think out loud, or comment on the notes ("Wait", "Correction", "I can't be certain", "Note:"). If something isn't in the notes, leave it out.
 
 Reply in exactly this format, nothing before or after:
@@ -100,21 +102,34 @@ interface Retrieved {
   chunks: { key: string; text: string }[]; // best first
 }
 
-async function retrieve(env: Env, c: Campaign, question: string, ctx: CampaignContext | null): Promise<Retrieved> {
-  try {
-    const res = await searchFor(env, c.searchBinding).search({
-      query: question,
-      ai_search_options: { retrieval: { max_num_results: 20, match_threshold: 0.3 } },
-    });
-    const chunks = (res.chunks || []).map((ch) => ({ key: ch.item?.key || "", text: ch.text.trim() }));
-    const text = chunks
-      .map((ch) => `[${ctx?.labels[ch.key] || ch.key.replace(/\.md$/, "")}]\n${ch.text}`)
-      .join("\n\n---\n\n");
-    return { text, chunks };
-  } catch (err) {
-    console.error("search failed", err);
-    return { text: "", chunks: [] };
+async function retrieve(env: Env, c: Campaign, queries: string[], ctx: CampaignContext | null): Promise<Retrieved> {
+  const search = searchFor(env, c.searchBinding);
+  // Several searches (for a follow-up: the new question, and the earlier question and
+  // answer together), merged in turn so each search's best passages come first.
+  const results = await Promise.all(
+    queries.map((query) =>
+      search
+        .search({ query, ai_search_options: { retrieval: { max_num_results: 20, match_threshold: 0.3 } } })
+        .then((res) => (res.chunks || []).map((ch) => ({ key: ch.item?.key || "", text: ch.text.trim() })))
+        .catch((err) => {
+          console.error("search failed", err);
+          return [] as { key: string; text: string }[];
+        }),
+    ),
+  );
+  const seen = new Set<string>();
+  const chunks: { key: string; text: string }[] = [];
+  const longest = Math.max(0, ...results.map((r) => r.length));
+  for (let i = 0; i < longest && chunks.length < 25; i++) {
+    for (const r of results) {
+      const ch = r[i];
+      if (!ch || seen.has(ch.text)) continue;
+      seen.add(ch.text);
+      chunks.push(ch);
+    }
   }
+  const text = chunks.map((ch) => `[${ctx?.labels[ch.key] || ch.key.replace(/\.md$/, "")}]\n${ch.text}`).join("\n\n---\n\n");
+  return { text, chunks: chunks.slice(0, 25) };
 }
 
 export interface SourceLink {
@@ -290,9 +305,11 @@ export interface Answer extends ParsedAnswer {
 
 export async function answer(env: Env, c: Campaign, question: string, history: Turn[] = []): Promise<Answer> {
   const ctx = await env.LORE.get<CampaignContext>(`context:${c.id}`, "json");
-  // A follow-up like "what happened to him after?" needs the earlier question to find the right notes.
-  const searchFor_ = history.length ? `${history[history.length - 1].q}\n${question}` : question;
-  const found = await retrieve(env, c, searchFor_, ctx);
+  // A follow-up like "is that true?" or "what happened to him after?" means little on its own,
+  // so it also searches with the earlier question and answer, which finds the same notes again.
+  const last = history[history.length - 1];
+  const queries = last ? [question, `${last.q}\n${last.a.slice(0, 600)}\n${question}`] : [question];
+  const found = await retrieve(env, c, queries, ctx);
   const system = systemPrompt(c);
   const user = buildUserMessage(question, ctx, found.text, history);
 
