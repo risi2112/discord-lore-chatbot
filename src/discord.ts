@@ -39,6 +39,7 @@ export interface Embed {
   description?: string;
   color?: number;
   footer?: { text: string };
+  thumbnail?: { url: string };
 }
 
 export async function editOriginal(applicationId: string, token: string, message: { content?: string; embeds?: Embed[] }): Promise<void> {
@@ -60,7 +61,8 @@ export const COMMANDS = COMMAND_NAMES.map((name) => ({
   name,
   description: "Ask the party journal a question",
   type: 1,
-  dm_permission: false,
+  integration_types: [0], // server installs only (avoids a second copy from a personal install)
+  contexts: [0], // server channels only
   options: [
     {
       type: 3, // string
@@ -78,4 +80,22 @@ export async function registerCommands(applicationId: string, botToken: string):
     headers: { Authorization: `Bot ${botToken}`, "content-type": "application/json" },
     body: JSON.stringify(COMMANDS),
   });
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+// Sets the bot's profile picture and the app icon (the dot in the command menu).
+export async function setBotPicture(botToken: string, png: Uint8Array): Promise<string[]> {
+  const image = `data:image/png;base64,${toBase64(png)}`;
+  const headers = { Authorization: `Bot ${botToken}`, "content-type": "application/json" };
+  const problems: string[] = [];
+  const user = await fetch(`${DISCORD_API}/users/@me`, { method: "PATCH", headers, body: JSON.stringify({ avatar: image }) });
+  if (!user.ok) problems.push(`profile picture: ${user.status} ${(await user.text()).slice(0, 200)}`);
+  const app = await fetch(`${DISCORD_API}/applications/@me`, { method: "PATCH", headers, body: JSON.stringify({ icon: image }) });
+  if (!app.ok) problems.push(`app icon: ${app.status} ${(await app.text()).slice(0, 200)}`);
+  return problems;
 }

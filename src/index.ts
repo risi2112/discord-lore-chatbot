@@ -1,6 +1,6 @@
 import { answer } from "./answer";
-import { CAMPAIGNS, NOT_FOUND_COLOR, campaignForChannel, playerColor } from "./config";
-import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, verifyDiscordRequest, type Embed } from "./discord";
+import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, NOT_FOUND_COLOR, campaignForChannel, playerColor } from "./config";
+import { COMMAND_NAMES, EPHEMERAL, InteractionType, ResponseType, clip, editOriginal, json, registerCommands, setBotPicture, verifyDiscordRequest, type Embed } from "./discord";
 import { logQuestion } from "./notion";
 import type { Env } from "./env";
 import { syncCampaign } from "./sync";
@@ -12,7 +12,7 @@ function adminOk(req: Request, env: Env): boolean {
 
 // Registers /ask with Discord the first time the schedule runs (and again
 // whenever COMMANDS_VERSION changes), so no manual step is needed.
-const COMMANDS_VERSION = "2"; // bump when COMMANDS change
+const COMMANDS_VERSION = "3"; // bump when COMMANDS change
 
 export async function ensureCommands(env: Env): Promise<void> {
   if (!env.DISCORD_BOT_TOKEN) return;
@@ -20,6 +20,17 @@ export async function ensureCommands(env: Env): Promise<void> {
   const res = await registerCommands(env.DISCORD_APPLICATION_ID, env.DISCORD_BOT_TOKEN);
   if (res.ok) await env.LORE.put("commands-version", COMMANDS_VERSION);
   else console.error("command registration failed", res.status, await res.text());
+}
+
+// Sets the bot's picture once (and again whenever BRANDING_VERSION changes).
+export async function ensureBranding(env: Env): Promise<void> {
+  if (!env.DISCORD_BOT_TOKEN || !env.ASSETS) return;
+  if ((await env.LORE.get("branding-version")) === BRANDING_VERSION) return;
+  const res = await env.ASSETS.fetch(new Request(`https://assets.local/${BOT_PICTURE}`));
+  if (!res.ok) return console.error("bot picture missing", res.status);
+  const problems = await setBotPicture(env.DISCORD_BOT_TOKEN, new Uint8Array(await res.arrayBuffer()));
+  if (problems.length) console.error("bot picture", problems.join("; "));
+  else await env.LORE.put("branding-version", BRANDING_VERSION);
 }
 
 async function syncAll(env: Env) {
@@ -79,6 +90,7 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
             color: playerColor(userId),
             footer: { text: clip(a.sources ? `Sources: ${a.sources}` : "Searched the recaps and wiki", 2000) },
           };
+          if (campaign.mascot && env.PUBLIC_URL) embed.thumbnail = { url: `${env.PUBLIC_URL}/${campaign.mascot}` };
           log = { answer: a.body, sources: a.sources, answeredBy: a.model };
         } catch (err) {
           console.error("answer failed", err);
@@ -127,7 +139,12 @@ export default {
     }
 
     // Visiting the bot's address registers /ask right away if it isn't yet.
-    ctx.waitUntil(ensureCommands(env).catch((err) => console.error("register failed", err)));
+    ctx.waitUntil(
+      (async () => {
+        await ensureCommands(env).catch((err) => console.error("register failed", err));
+        await ensureBranding(env).catch((err) => console.error("branding failed", err));
+      })(),
+    );
     return new Response("Arri Helper is running.", { status: 200 });
   },
 
@@ -135,6 +152,7 @@ export default {
     ctx.waitUntil(
       (async () => {
         await ensureCommands(env);
+        await ensureBranding(env).catch((err) => console.error("branding failed", err));
         console.log("sync", JSON.stringify(await syncAll(env)));
       })(),
     );

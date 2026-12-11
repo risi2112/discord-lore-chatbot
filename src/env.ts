@@ -25,6 +25,8 @@ export interface AiSearchInstance {
 
 export interface Env {
   AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  ASSETS?: { fetch(req: Request | string): Promise<Response> };
+  PUBLIC_URL?: string;
   LORE: KVNamespace;
 
   // Public Discord app values (wrangler.jsonc "vars")

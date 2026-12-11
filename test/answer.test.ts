@@ -193,3 +193,25 @@ test("players keep the same card color, and there are three command names", () =
   assert.ok(colors.size >= 4);
   assert.deepEqual(COMMANDS.map((x) => x.name), ["ask", "q", "helper"]);
 });
+
+test("sets the bot picture and app icon once", async () => {
+  const { ensureBranding } = await import("../src/index");
+  const patched: string[] = [];
+  const m = mockFetch((url, init) => {
+    if (init.method === "PATCH" && (url.endsWith("/users/@me") || url.endsWith("/applications/@me"))) {
+      const body = JSON.parse(String(init.body));
+      assert.match(body.avatar ?? body.icon, /^data:image\/png;base64,/);
+      patched.push(url);
+      return new Response("{}", { status: 200 });
+    }
+  });
+  restore = m.restore;
+  const env: any = {
+    LORE: new FakeKV(),
+    DISCORD_BOT_TOKEN: "t",
+    ASSETS: { fetch: async () => new Response(new Uint8Array([137, 80, 78, 71])) },
+  };
+  await ensureBranding(env);
+  await ensureBranding(env);
+  assert.equal(patched.length, 2);
+});

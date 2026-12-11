@@ -4,6 +4,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
 
+  // Images the bot serves itself (bot picture, campaign mascots).
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+
   // Workers AI (writes the answers on the free allowance)
   "ai": { "binding": "AI" },
 
@@ -26,6 +29,8 @@
     // Discord app "Arri Helper". These two are public values, not secrets.
     "DISCORD_APPLICATION_ID": "1580975736456749221",
     "DISCORD_PUBLIC_KEY": "c4ff74d2a892b95d2bbc71d32b2bd7ae6d724efc352589faa66ba08b7b7eda3e",
+    // This bot's public address, used for image links in the cards.
+    "PUBLIC_URL": "https://arri-helper.risi2112.workers.dev",
     // "workers-ai" = free model first, Claude only as backup. "claude" = always Claude.
     "ANSWER_MODEL": "workers-ai",
     "WORKERS_AI_MODEL": "@cf/openai/gpt-oss-120b",

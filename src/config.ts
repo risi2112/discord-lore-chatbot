@@ -18,7 +18,13 @@ export interface Campaign {
   journalsDataSource: string;
   wikiDataSource?: string;
   logName: string; // the Campaign option in the Arri Helper Log database
+  mascot?: string; // image file in public/, shown in the corner of this campaign's cards
 }
+
+// The bot's own picture (Discord profile and command-menu icon), from public/.
+// Change the file or bump BRANDING_VERSION to make the bot update it.
+export const BOT_PICTURE = "raven.png";
+export const BRANDING_VERSION = "1";
 
 export const CAMPAIGNS: Campaign[] = [
   {
@@ -31,6 +37,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "2ad47c77-cb6b-8188-a6b2-000b15ec8417", // CoS Journals 2
     wikiDataSource: "99447c77-cb6b-820e-8858-0713969d0693", // CoS 2 Campaign Wiki
     logName: "CoS 2",
+    mascot: "raven-256.png",
   },
 ];
 
