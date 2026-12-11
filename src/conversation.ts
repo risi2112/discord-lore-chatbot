@@ -15,7 +15,13 @@ export interface Conversation {
   title: string; // the first question, used to name the thread
   turns: Turn[];
   threadId?: string;
+  threadAnswers?: number; // answers posted in the follow-up thread so far
 }
+
+// Follow-ups per thread, so the bot stays a lookup tool rather than a chat partner.
+export const MAX_THREAD_ANSWERS = 5;
+export const threadFull = (conv: Conversation | null | undefined) => (conv?.threadAnswers ?? 0) >= MAX_THREAD_ANSWERS;
+export const THREAD_FULL_NOTE = `That's ${MAX_THREAD_ANSWERS} follow-ups in this thread. For more, start a new /q in the channel, or ask Arri.`;
 
 const KEEP_TURNS = 6; // older turns drop off so prompts stay small
 const KEEP_FOR_SECONDS = 14 * 24 * 60 * 60; // two weeks, enough to span a few game nights

@@ -73,20 +73,22 @@ export async function postAnswerWithPing(
   embeds: Embed[],
   components?: unknown[],
   file?: Upload,
-): Promise<void> {
+): Promise<string | undefined> {
   if (userId) {
     const { body, headers } = messageBody({ content: `<@${userId}>`, embeds, components, allowed_mentions: { users: [userId] } }, file);
     const res = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}`, { method: "POST", headers, body });
     if (res.ok) {
+      const posted: any = await res.json().catch(() => ({}));
       const del = await fetch(`${DISCORD_API}/webhooks/${applicationId}/${token}/messages/@original`, { method: "DELETE" });
       if (!del.ok) console.error("Discord delete placeholder failed", del.status, await del.text());
-      return;
+      return posted?.id;
     }
     console.error("Discord follow-up failed", res.status, await res.text());
   }
   // The fallback edit carries no upload, so drop a picture reference that would point at nothing.
   const plain = embeds.map((e) => (e.thumbnail?.url.startsWith("attachment://") ? { ...e, thumbnail: undefined } : e));
   await editOriginal(applicationId, token, { embeds: plain, components });
+  return undefined;
 }
 
 // A picture to upload with a message (shown in the card through "attachment://name").

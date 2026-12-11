@@ -1,6 +1,17 @@
 import { answer } from "./answer";
 import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, campaignForChannel, playerColor, type Campaign } from "./config";
-import { conversationForThread, linkThread, loadConversation, newConversationId, saveConversation, type Conversation, type Turn } from "./conversation";
+import {
+  THREAD_FULL_NOTE,
+  conversationForThread,
+  linkThread,
+  loadConversation,
+  newConversationId,
+  saveConversation,
+  threadFull,
+  type Conversation,
+  type Turn,
+} from "./conversation";
+import { answerLink, findRecentAnswer, journalStamp, questionKey, rememberAnswer } from "./recent";
 import {
   COMMAND_NAMES,
   EPHEMERAL,
@@ -164,8 +175,9 @@ async function logToNotion(env: Env, campaign: Campaign, question: string, asker
   );
 }
 
-async function rememberTurn(env: Env, convId: string, conv: Conversation, question: string, answerText: string) {
+async function rememberTurn(env: Env, convId: string, conv: Conversation, question: string, answerText: string, inThread: boolean) {
   conv.turns.push({ q: question, a: answerText });
+  if (inThread) conv.threadAnswers = (conv.threadAnswers ?? 0) + 1;
   await saveConversation(env, convId, conv).catch((err) => console.error("conversation save failed", err));
 }
 
@@ -175,56 +187,97 @@ const notLinked = (channelId?: string) =>
     data: { flags: EPHEMERAL, content: `This channel isn't linked to a campaign yet. Channel ID: \`${channelId}\` (add it to config.ts).` },
   });
 
+const privately = (content: string) => json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } } });
+
+// Buttons for an answer card: "Follow up", unless its thread is full (then a note instead).
+function finishCard(embed: Embed, convId: string, conv: Conversation) {
+  if (!threadFull(conv)) return followUpButton(convId);
+  embed.footer = { text: embed.footer?.text ? `${embed.footer.text}\n${THREAD_FULL_NOTE}` : THREAD_FULL_NOTE };
+  return [];
+}
+
 // /q, /ask, /helper: answer in the channel (or in a follow-up thread, with its history).
-function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Response {
+async function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Promise<Response> {
   const where = whereFrom(interaction);
   const campaign = where.campaign;
   if (!campaign) return notLinked(where.channelId);
   const question = String(interaction.data.options?.find((o: any) => o.name === "question")?.value ?? "").trim();
   const asker = askerOf(interaction);
 
+  let convId: string | null = null;
+  let conv: Conversation | null = null;
+  if (where.inThread && where.channelId) {
+    convId = await conversationForThread(env, where.channelId);
+    if (convId) conv = await loadConversation(env, convId);
+    if (threadFull(conv)) return privately(THREAD_FULL_NOTE);
+  }
+
+  // Asked recently in this channel, and the journal hasn't changed since? Point to that answer instead.
+  let stamp = "";
+  if (!where.inThread && where.channelId) {
+    const context = await env.LORE.get<CampaignContext>(`context:${campaign.id}`, "json").catch(() => null);
+    stamp = await journalStamp(env, campaign);
+    const earlier = await findRecentAnswer(env, where.channelId, question, context?.people, stamp).catch(() => undefined);
+    if (earlier) {
+      return privately(
+        `That was answered <t:${Math.floor(earlier.at / 1000)}:R>: ${answerLink(earlier)}\n` +
+          `Use its **Follow up** button to ask more. If you meant something different, try asking it another way.`,
+      );
+    }
+  }
+
   // Discord needs a reply within 3 seconds: post a placeholder now, answer after.
   ctx.waitUntil(
     (async () => {
-      let convId: string | null = null;
-      let conv: Conversation | null = null;
-      if (where.inThread && where.channelId) {
-        convId = await conversationForThread(env, where.channelId);
-        if (convId) conv = await loadConversation(env, convId);
-      }
       if (!convId || !conv) {
         convId = newConversationId();
         conv = { campaign: campaign.id, title: question, turns: [], threadId: where.inThread ? where.channelId : undefined };
         if (where.inThread && where.channelId) await linkThread(env, where.channelId, convId);
       }
       const { embed, log, picture } = await makeCard(env, campaign, question, asker, conv.turns);
+      // Count this answer before deciding on the button, so the 5th thread answer shows the note.
+      const willBe: Conversation = { ...conv, threadAnswers: (conv.threadAnswers ?? 0) + (where.inThread ? 1 : 0) };
+      const components = finishCard(embed, convId, willBe);
       // Post the answer as the bot's own message (pings the asker, no "original message was
       // deleted" line), then remove the private "Checking the journal…" note. If the bot can't
       // post there, answer through the command instead.
-      const sent =
+      let messageId =
         env.DISCORD_BOT_TOKEN && where.channelId
           ? await sendMessage(env.DISCORD_BOT_TOKEN, where.channelId, {
               content: asker.userId ? `<@${asker.userId}>` : undefined,
               ping: asker.userId,
               embeds: [embed],
-              components: followUpButton(convId),
+              components,
               file: picture,
             })
           : undefined;
-      if (sent) {
+      if (messageId) {
         await fetch(`https://discord.com/api/v10/webhooks/${env.DISCORD_APPLICATION_ID}/${interaction.token}/messages/@original`, {
           method: "DELETE",
         }).catch(() => undefined);
       } else {
-        await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], followUpButton(convId), picture);
+        messageId = await postAnswerWithPing(env.DISCORD_APPLICATION_ID, interaction.token, asker.userId, [embed], components, picture);
       }
-      await rememberTurn(env, convId, conv, question, log.answer);
+      await rememberTurn(env, convId, conv, question, log.answer, where.inThread);
+      if (messageId && !where.inThread && where.channelId && log.answeredBy !== "Failed" && !/nothing in the journal/i.test(log.answer)) {
+        const context = await env.LORE.get<CampaignContext>(`context:${campaign.id}`, "json").catch(() => null);
+        await rememberAnswer(env, where.channelId, {
+          key: questionKey(question),
+          person: personAskedAbout(question, context?.people)?.pageId,
+          messageId,
+          channelId: where.channelId,
+          guildId: interaction.guild_id,
+          convId,
+          at: Date.now(),
+          stamp: stamp || (await journalStamp(env, campaign)),
+        }).catch((err) => console.error("recent save failed", err));
+      }
       await logToNotion(env, campaign, question, asker, log);
     })(),
   );
   // A private placeholder only the asker sees; the answer arrives as a separate message that pings.
   // (Not deferred: after a deferred reply Discord would turn the answer into an edit.)
-  return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, content: "*Checking the journal…*", allowed_mentions: { parse: [] } } });
+  return privately("*Checking the journal…*");
 }
 
 // Finds a text box's value in a submitted pop-up, wherever Discord nested it.
@@ -237,9 +290,11 @@ function findInput(components: any[] | undefined, id: string): string | undefine
   return undefined;
 }
 
-// "Follow up" button: open the pop-up with a text box.
-function handleFollowUpButton(interaction: any): Response {
+// "Follow up" button: open the pop-up with a text box (unless the thread is full).
+async function handleFollowUpButton(interaction: any, env: Env): Promise<Response> {
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
+  const conv = await loadConversation(env, convId).catch(() => null);
+  if (threadFull(conv)) return privately(THREAD_FULL_NOTE);
   return json({ type: ResponseType.MODAL, data: followUpModal(convId, cardSummary(interaction.message)) });
 }
 
@@ -263,6 +318,10 @@ function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext)
         }).catch(() => undefined);
 
       const conv: Conversation = (await loadConversation(env, convId)) ?? { campaign: campaign.id, title: question, turns: [] };
+      if (threadFull(conv)) {
+        await tellAsker(THREAD_FULL_NOTE);
+        return;
+      }
 
       // Which thread to answer in.
       let threadId = where.inThread ? where.channelId : conv.threadId;
@@ -292,15 +351,16 @@ function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext)
         return;
       }
       const { embed, log, picture } = await makeCard(env, campaign, question, asker, conv.turns);
+      const components = finishCard(embed, convId, { ...conv, threadAnswers: (conv.threadAnswers ?? 0) + 1 });
       await sendMessage(env.DISCORD_BOT_TOKEN, threadId, {
         file: picture,
         content: asker.userId ? `<@${asker.userId}>` : undefined,
         ping: asker.userId,
         embeds: [embed],
-        components: followUpButton(convId),
+        components,
       });
       await deleteMessage(env.DISCORD_BOT_TOKEN, threadId, placeholder);
-      await rememberTurn(env, convId, conv, question, log.answer);
+      await rememberTurn(env, convId, conv, question, log.answer, true);
       await logToNotion(env, campaign, question, asker, log);
     })(),
   );
@@ -326,7 +386,7 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
   }
   const customId: string = interaction.data?.custom_id ?? "";
   if (interaction.type === InteractionType.MESSAGE_COMPONENT && customId.startsWith(FOLLOW_UP_PREFIX)) {
-    return handleFollowUpButton(interaction);
+    return handleFollowUpButton(interaction, env);
   }
   if (interaction.type === InteractionType.MODAL_SUBMIT && customId.startsWith(FOLLOW_UP_PREFIX)) {
     return handleFollowUpSubmit(interaction, env, ctx);
