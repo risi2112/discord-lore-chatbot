@@ -249,3 +249,27 @@ test("sources map to pages, and links land on the paragraph that matches the ans
   assert.equal(pickBlock(blocks, passage, "Who did Vergil attack? Vergil shoved the old man into the lake.")?.id, "b2");
   assert.equal(pickBlock([], passage, "x"), undefined);
 });
+
+test("with ANSWER_MODEL=claude, Claude answers first and free models back it up", async () => {
+  const tried: string[] = [];
+  const { env } = makeEnv(async (model) => {
+    tried.push(model);
+    return { response: "TITLE: Davian\nFrom the free backup.\nSOURCES: Wiki: Davian" };
+  });
+  env.ANSWER_MODEL = "claude";
+  let claudeCalls = 0;
+  const m = mockFetch((url) => {
+    if (url === "https://api.anthropic.com/v1/messages") {
+      claudeCalls++;
+      return claudeCalls === 1
+        ? jsonRes({ content: [{ type: "text", text: "TITLE: Davian\nFrom Claude.\nSOURCES: Wiki: Davian" }] })
+        : new Response("overloaded", { status: 529 });
+    }
+  });
+  restore = m.restore;
+  const first = await answer(env, c, "Who is Davian?");
+  assert.deepEqual([first.body, first.model, tried.length], ["From Claude.", "Claude", 0]);
+  const second = await answer(env, c, "Who is Davian?");
+  assert.deepEqual([second.body, second.model], ["From the free backup.", "Free model"]);
+  assert.deepEqual(tried, ["@cf/meta/llama-3.3-70b-instruct-fp8-fast"]);
+});

@@ -10,6 +10,7 @@ import { blocksKey, type CampaignContext } from "./sync";
 const PRIMARY_TIMEOUT_MS = 14_000;
 const BACKUP_TIMEOUT_MS = 9_000;
 const BACKUP_FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+const CLAUDE_TIMEOUT_MS = 14_000;
 
 export function systemPrompt(c: Campaign): string {
   return `${PERSONA}
@@ -222,9 +223,10 @@ async function askWorkersAI(env: Env, system: string, user: string, model: strin
   return text;
 }
 
-async function askClaude(env: Env, system: string, user: string): Promise<string> {
+async function askClaude(env: Env, system: string, user: string, timeoutMs: number): Promise<string> {
   if (!env.ANTHROPIC_API_KEY) throw new Error("no ANTHROPIC_API_KEY set");
   const res = await fetch("https://api.anthropic.com/v1/messages", {
+    signal: AbortSignal.timeout(timeoutMs),
     method: "POST",
     headers: {
       "x-api-key": env.ANTHROPIC_API_KEY,
@@ -256,28 +258,31 @@ export async function answer(env: Env, c: Campaign, question: string): Promise<A
   const system = systemPrompt(c);
   const user = buildUserMessage(question, ctx, found.text);
 
-  let raw: string;
-  let model: Answer["model"];
-  if ((env.ANSWER_MODEL || "workers-ai") === "claude") {
-    raw = await askClaude(env, system, user);
-    model = "Claude";
-  } else {
-    const primary = env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b";
+  // Try each model in order until one answers. Claude first when ANSWER_MODEL
+  // is "claude" and a key is set; the free models are always the backups.
+  const primaryFree = env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b";
+  type Attempt = { label: Answer["model"]; name: string; run: () => Promise<string> };
+  const attempts: Attempt[] = [];
+  const claudeFirst = (env.ANSWER_MODEL || "workers-ai") === "claude" && !!env.ANTHROPIC_API_KEY;
+  if (claudeFirst) attempts.push({ label: "Claude", name: "Claude", run: () => askClaude(env, system, user, CLAUDE_TIMEOUT_MS) });
+  if (!claudeFirst) attempts.push({ label: "Free model", name: primaryFree, run: () => askWorkersAI(env, system, user, primaryFree, PRIMARY_TIMEOUT_MS) });
+  attempts.push({ label: "Free model", name: BACKUP_FREE_MODEL, run: () => askWorkersAI(env, system, user, BACKUP_FREE_MODEL, BACKUP_TIMEOUT_MS) });
+  if (!claudeFirst && env.ANTHROPIC_API_KEY) attempts.push({ label: "Claude", name: "Claude", run: () => askClaude(env, system, user, CLAUDE_TIMEOUT_MS) });
+
+  let raw = "";
+  let model: Answer["model"] = "Free model";
+  let lastError: unknown = new Error("no model available");
+  for (const attempt of attempts) {
     try {
-      raw = await askWorkersAI(env, system, user, primary, PRIMARY_TIMEOUT_MS);
-      model = "Free model";
+      raw = await attempt.run();
+      model = attempt.label;
+      break;
     } catch (err) {
-      console.warn(`${primary} failed: ${err instanceof Error ? err.message : String(err)}`);
-      try {
-        raw = await askWorkersAI(env, system, user, BACKUP_FREE_MODEL, BACKUP_TIMEOUT_MS);
-        model = "Free model";
-      } catch (err2) {
-        console.warn(`${BACKUP_FREE_MODEL} failed: ${err2 instanceof Error ? err2.message : String(err2)}`);
-        raw = await askClaude(env, system, user);
-        model = "Claude";
-      }
+      lastError = err;
+      console.warn(`${attempt.name} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  if (!raw) throw lastError;
   const parsed = parseAnswer(raw);
   const refs = matchSources(parsed.sources, ctx?.labels || {});
   const links = await buildLinks(env, refs, found.chunks, `${question}\n${parsed.body}`);

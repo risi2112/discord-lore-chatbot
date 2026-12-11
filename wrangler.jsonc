@@ -32,8 +32,9 @@
     "DISCORD_PUBLIC_KEY": "c4ff74d2a892b95d2bbc71d32b2bd7ae6d724efc352589faa66ba08b7b7eda3e",
     // This bot's public address, used for image links in the cards.
     "PUBLIC_URL": "https://arri-helper.risi2112.workers.dev",
-    // "workers-ai" = free model first, Claude only as backup. "claude" = always Claude.
-    "ANSWER_MODEL": "workers-ai",
+    // "claude" = Claude first (needs the ANTHROPIC_API_KEY secret), free models as backup.
+    // "workers-ai" = free models first, Claude only as a last resort.
+    "ANSWER_MODEL": "claude",
     "WORKERS_AI_MODEL": "@cf/openai/gpt-oss-120b",
     "CLAUDE_MODEL": "claude-haiku-5-5",
     // Pages indexed per run. Lower it if the logs show "exceeded CPU".
