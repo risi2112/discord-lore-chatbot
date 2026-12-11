@@ -56,7 +56,8 @@ export const CAMPAIGNS: Campaign[] = [
       "1581033903416680458", // #ask-the-journal on the Tomb of Annihilation server (private, for testing)
     ],
     searchBinding: "SEARCH_TOA2",
-    journalsDataSource: "1fe47c77-cb6b-810f-8e40-000b5c3f0fac", // ToA2 Journals (no player wiki yet)
+    journalsDataSource: "1fe47c77-cb6b-810f-8e40-000b5c3f0fac", // ToA2 Journals
+    wikiDataSource: "d3e47c77-cb6b-8308-af35-872cf025328c", // ToA 2 Campaign Wiki
     logName: "ToA 2",
   },
   {
@@ -66,7 +67,8 @@ export const CAMPAIGNS: Campaign[] = [
       "1581029869842735157", // #awa-ask-the-journal (private, for testing)
     ],
     searchBinding: "SEARCH_AWA",
-    journalsDataSource: "1fe47c77-cb6b-819e-9e7f-000b368c31a5", // ToA Journals (no player wiki yet)
+    journalsDataSource: "1fe47c77-cb6b-819e-9e7f-000b368c31a5", // ToA Journals
+    wikiDataSource: "9c047c77-cb6b-8228-902b-071e1b7216be", // AWA Campaign Wiki
     logName: "ToA",
   },
 ];
