@@ -155,3 +155,20 @@ Replaces Apollo's "who's attending" posts. Code: `src/trivia.ts`.
 5. 30 minutes before the game, answers close and the thread pings everyone who clicked **I'm in**. That's the only ping.
 
 To make a table live: put its game channel's ID in `triviaChannelId`, and make sure Lore Master can send messages and create threads there. `/admin/trivia?key=…` runs the trivia step right away.
+
+## Dashboard
+
+`https://arri-helper.risi2112.workers.dev/dashboard` — change the bot without editing code. Code: `src/dashboard.ts` (sign-in and API), `src/settings.ts` (what can be changed), `public/dashboard.html` (the page).
+
+- **Trivia:** which channel each table's trivia posts to (or "Not live"), how many minutes before the game answers close and the "I'm in" ping goes out, and the wording of every trivia message and button, with a live preview.
+- **d6s:** every player's d6s per table; mark used/unused (ticks their Notion checkbox), remove, or give one by hand (to a player who has used a trivia button, or by Discord name for later).
+- **Trivia queue:** live games (who's in, how many answered and got it right) and the Notion queue; Approve posts a draft right away.
+- **Answers:** the /ask persona, Claude-first or free-model-first, and which channels answer /ask for each table.
+
+Saved settings live in KV under `settings` and take effect within 20 seconds. Anything never saved falls back to `src/config.ts` and `wrangler.jsonc`.
+
+**Sign-in.** "Log in with Discord" lets in only the Discord app's owner (plus any IDs in an optional `DASHBOARD_USER_IDS` var). One-time setup:
+1. Discord Developer Portal → the app → **OAuth2** → copy the **Client Secret** (Reset Secret if none is shown) and add it in Cloudflare → the Worker → Settings → Variables and Secrets as a Secret named `DISCORD_CLIENT_SECRET`.
+2. Same OAuth2 page → **Redirects** → add `https://arri-helper.risi2112.workers.dev/auth/callback` and save.
+
+The admin password (`ADMIN_KEY`) also works on the sign-in page, under "Use the admin password instead".

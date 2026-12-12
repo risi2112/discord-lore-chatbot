@@ -1,5 +1,6 @@
 import { answer } from "./answer";
-import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, campaignForChannel, playerColor, type Campaign } from "./config";
+import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, playerColor, type Campaign } from "./config";
+import { campaignForChannelIn, getSettings } from "./settings";
 import {
   THREAD_FULL_NOTE,
   conversationForThread,
@@ -38,6 +39,7 @@ import { Budget, logQuestion } from "./notion";
 import type { Env } from "./env";
 import { loadProgress, syncCampaign, type CampaignContext } from "./sync";
 import { TRIVIA_PREFIX, handleTriviaComponent, triviaTick } from "./trivia";
+import { handleDashboard } from "./dashboard";
 
 // The schedule fires every minute. A campaign with pages still to load syncs
 // every time; one that is caught up only checks Notion every 5th minute.
@@ -119,7 +121,9 @@ function askerOf(interaction: any): Asker {
 }
 
 // The channel the interaction happened in, and its parent when that channel is a thread.
-function whereFrom(interaction: any): { channelId?: string; parentId?: string; campaign?: Campaign; inThread: boolean } {
+async function whereFrom(interaction: any, env: Env): Promise<{ channelId?: string; parentId?: string; campaign?: Campaign; inThread: boolean }> {
+  const settings = await getSettings(env);
+  const campaignForChannel = (id: string | undefined) => campaignForChannelIn(settings, id);
   const channelId: string | undefined = interaction.channel_id ?? interaction.channel?.id;
   const parentId: string | undefined = interaction.channel?.parent_id ?? undefined;
   const direct = campaignForChannel(channelId);
@@ -202,7 +206,7 @@ function finishCard(embed: Embed, convId: string, conv: Conversation) {
 
 // /q, /ask, /helper: answer in the channel (or in a follow-up thread, with its history).
 async function handleCommand(interaction: any, env: Env, ctx: ExecutionContext): Promise<Response> {
-  const where = whereFrom(interaction);
+  const where = await whereFrom(interaction, env);
   const campaign = where.campaign;
   if (!campaign) return notLinked(where.channelId);
   const question = String(interaction.data.options?.find((o: any) => o.name === "question")?.value ?? "").trim();
@@ -314,8 +318,8 @@ async function handleFollowUpButton(interaction: any, env: Env): Promise<Respons
 }
 
 // The pop-up was submitted: answer in the conversation's thread, opening it if needed.
-function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext): Response {
-  const where = whereFrom(interaction);
+async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const where = await whereFrom(interaction, env);
   const campaign = where.campaign;
   if (!campaign) return notLinked(where.channelId);
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
@@ -419,6 +423,10 @@ export default {
     const url = new URL(req.url);
 
     if (req.method === "POST" && url.pathname === "/") return handleInteraction(req, env, ctx);
+
+    // The dashboard: its page, sign-in and API.
+    const dash = await handleDashboard(req, env, ctx);
+    if (dash) return dash;
 
     // Admin links, protected by ADMIN_KEY: open them in a browser.
     if (url.pathname.startsWith("/admin/")) {

@@ -38,6 +38,9 @@ export interface Env {
   NOTION_TOKEN: string;
   ADMIN_KEY: string;
   ANTHROPIC_API_KEY?: string;
+  DISCORD_CLIENT_SECRET?: string; // for "Log in with Discord" on the dashboard
+  SESSION_SECRET?: string; // optional; signs dashboard logins (ADMIN_KEY is used if unset)
+  DASHBOARD_USER_IDS?: string; // optional; extra Discord user ids allowed in (the app owner always is)
 
   // Settings (wrangler.jsonc "vars")
   ANSWER_MODEL?: string; // "workers-ai" or "claude"

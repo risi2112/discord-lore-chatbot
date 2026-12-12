@@ -3,6 +3,7 @@ import type { Turn } from "./conversation";
 
 import { PERSONA, type Campaign } from "./config";
 import { searchFor, type Env } from "./env";
+import { getSettings } from "./settings";
 import type { TextBlock } from "./notion";
 import { blocksKey, type CampaignContext } from "./sync";
 
@@ -13,8 +14,8 @@ const BACKUP_TIMEOUT_MS = 9_000;
 const BACKUP_FREE_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const CLAUDE_TIMEOUT_MS = 14_000;
 
-export function systemPrompt(c: Campaign): string {
-  return `${PERSONA}
+export function systemPrompt(c: Campaign, persona = PERSONA): string {
+  return `${persona}
 
 You answer players' questions about the "${c.name}" campaign using ONLY the campaign notes provided: session recaps and the player wiki. These notes contain only what the player characters know. Players are usually mid-game, so be quick and concise.
 
@@ -310,15 +311,16 @@ export async function answer(env: Env, c: Campaign, question: string, history: T
   const last = history[history.length - 1];
   const queries = last ? [question, `${last.q}\n${last.a.slice(0, 600)}\n${question}`] : [question];
   const found = await retrieve(env, c, queries, ctx);
-  const system = systemPrompt(c);
+  const settings = await getSettings(env);
+  const system = systemPrompt(c, settings.persona);
   const user = buildUserMessage(question, ctx, found.text, history);
 
-  // Try each model in order until one answers. Claude first when ANSWER_MODEL
-  // is "claude" and a key is set; the free models are always the backups.
+  // Try each model in order until one answers. Claude first when the dashboard's answer
+  // model is "claude" and a key is set; the free models are always the backups.
   const primaryFree = env.WORKERS_AI_MODEL || "@cf/openai/gpt-oss-120b";
   type Attempt = { label: Answer["model"]; name: string; run: () => Promise<string> };
   const attempts: Attempt[] = [];
-  const claudeFirst = (env.ANSWER_MODEL || "workers-ai") === "claude" && !!env.ANTHROPIC_API_KEY;
+  const claudeFirst = settings.answerModel === "claude" && !!env.ANTHROPIC_API_KEY;
   if (claudeFirst) attempts.push({ label: "Claude", name: "Claude", run: () => askClaude(env, system, user, CLAUDE_TIMEOUT_MS) });
   if (!claudeFirst) attempts.push({ label: "Free model", name: primaryFree, run: () => askWorkersAI(env, system, user, primaryFree, PRIMARY_TIMEOUT_MS) });
   attempts.push({ label: "Free model", name: BACKUP_FREE_MODEL, run: () => askWorkersAI(env, system, user, BACKUP_FREE_MODEL, BACKUP_TIMEOUT_MS) });

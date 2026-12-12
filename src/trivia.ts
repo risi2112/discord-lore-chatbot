@@ -12,6 +12,7 @@
 //   That is the only ping.
 
 import { CAMPAIGNS, SEED_D6S, type Campaign } from "./config";
+import { DEFAULT_TEXT, fill, getSettings, liveCampaigns, type Settings, type TriviaText } from "./settings";
 import { EPHEMERAL, ResponseType, clip, json, startThread } from "./discord";
 import type { Env } from "./env";
 import { propValue, richText } from "./notion";
@@ -25,7 +26,6 @@ const DISCORD_API = "https://discord.com/api/v10";
 const TIME_ZONE = "America/New_York";
 
 export const TRIVIA_PREFIX = "tv:";
-export const CLOSE_BEFORE_MINUTES = 30;
 const KEEP_SECONDS = 90 * 24 * 60 * 60;
 const FORGET_AFTER_MS = 12 * 60 * 60 * 1000; // stop watching a game 12 hours after it starts
 const LETTERS = ["A", "B", "C", "D"] as const;
@@ -68,16 +68,18 @@ const postedKey = (pageId: string) => `trivia:posted:${pageId}`;
 const d6Key = (campaign: string, user: string) => `trivia:d6:${campaign}:${user}`;
 const charKey = (campaign: string, user: string) => `trivia:char:${campaign}:${user}`;
 const seededKey = (id: string) => `trivia:seeded:${id}`;
+const playerKey = (campaign: string, user: string) => `trivia:player:${campaign}:${user}`;
+export const PENDING = "trivia:pending";
 
-export const closeAt = (g: Pick<Game, "start">) => Date.parse(g.start) - CLOSE_BEFORE_MINUTES * 60_000;
+export const closeAt = (g: Pick<Game, "start">, minutes = 30) => Date.parse(g.start) - minutes * 60_000;
 
-async function getGame(env: Env, id: string): Promise<Game | null> {
+export async function getGame(env: Env, id: string): Promise<Game | null> {
   return env.LORE.get<Game>(gameKey(id), "json").catch(() => null);
 }
 async function saveGame(env: Env, g: Game) {
   await env.LORE.put(gameKey(g.id), JSON.stringify(g), { expirationTtl: KEEP_SECONDS });
 }
-async function getOpen(env: Env): Promise<string[]> {
+export async function getOpen(env: Env): Promise<string[]> {
   return (await env.LORE.get<string[]>(OPEN, "json").catch(() => null)) ?? [];
 }
 async function setOpen(env: Env, ids: string[]) {
@@ -86,7 +88,7 @@ async function setOpen(env: Env, ids: string[]) {
 export async function loadD6s(env: Env, campaign: string, user: string): Promise<D6[]> {
   return (await env.LORE.get<D6[]>(d6Key(campaign, user), "json").catch(() => null)) ?? [];
 }
-async function saveD6s(env: Env, campaign: string, user: string, d6s: D6[]) {
+export async function saveD6s(env: Env, campaign: string, user: string, d6s: D6[]) {
   await env.LORE.put(d6Key(campaign, user), JSON.stringify(d6s));
 }
 
@@ -111,36 +113,36 @@ const escapeName = (s: string) => s.replace(/([*_~`|>\\])/g, "\\$1");
 
 // The queue's code block is the message Arri used to paste. Buttons replace its
 // "Lmk who's playing" and "DM your answer" lines.
-export function cleanMessage(text: string): string {
+export function cleanMessage(text: string, tapLine = DEFAULT_TEXT.tapLine): string {
   const lines = text
     .replace(/\r/g, "")
     .split("\n")
     .filter((l) => !/lmk who.?s playing/i.test(l) && !/dm (me )?your answer/i.test(l));
   while (lines.length && /^\s*(\*{3,}|-{3,}|_{3,})?\s*$/.test(lines[lines.length - 1])) lines.pop();
   let body = lines.join("\n").trim();
-  if (!/tap your answer/i.test(body)) body += "\n\nTap your answer below to win **1d6**! 🎲";
+  if (!/tap your answer/i.test(body) && !body.includes(tapLine)) body += `\n\n${tapLine}`;
   return clip(body, 1700);
 }
 
-export function rosterText(rsvps: Record<string, Rsvp>, closed: boolean): string {
+export function rosterText(rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT): string {
   const names = (s: Rsvp["s"]) =>
     Object.values(rsvps)
       .filter((r) => r.s === s)
       .map((r) => escapeName(r.n))
       .sort((a, b) => a.localeCompare(b));
   const playing = names("in");
-  const parts = [`**Playing:** ${playing.length ? playing.join(", ") : "nobody yet"}`];
+  const parts = [`**${t.playing}:** ${playing.length ? playing.join(", ") : t.nobodyYet}`];
   const maybe = names("maybe");
   const out = names("out");
-  if (maybe.length) parts.push(`**Maybe:** ${maybe.join(", ")}`);
-  if (out.length) parts.push(`**Can't make it:** ${out.join(", ")}`);
-  return parts.join(" · ") + (closed ? "\n*Answers are closed.*" : "");
+  if (maybe.length) parts.push(`**${t.maybe}:** ${maybe.join(", ")}`);
+  if (out.length) parts.push(`**${t.cantMake}:** ${out.join(", ")}`);
+  return parts.join(" · ") + (closed ? `\n*${t.answersClosed}*` : "");
 }
 
-export const postContent = (g: Pick<Game, "body">, rsvps: Record<string, Rsvp>, closed: boolean) =>
-  clip(`${g.body}\n\n${rosterText(rsvps, closed)}`, 2000);
+export const postContent = (g: Pick<Game, "body">, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT) =>
+  clip(`${g.body}\n\n${rosterText(rsvps, closed, t)}`, 2000);
 
-export function postButtons(gameId: string, campaignId: string): unknown[] {
+export function postButtons(gameId: string, campaignId: string, t: TriviaText = DEFAULT_TEXT): unknown[] {
   const button = (label: string, id: string, emoji?: string, style = 2) => ({
     type: 2,
     style,
@@ -153,24 +155,24 @@ export function postButtons(gameId: string, campaignId: string): unknown[] {
     {
       type: 1,
       components: [
-        button("I'm in", `r:${gameId}:in`, "✅"),
-        button("Maybe", `r:${gameId}:maybe`, "🤔"),
-        button("Can't make it", `r:${gameId}:out`, "❌"),
-        button("My d6", `d:${campaignId}`, "🎲", 1),
+        button(t.buttonIn, `r:${gameId}:in`, "✅"),
+        button(t.buttonMaybe, `r:${gameId}:maybe`, "🤔"),
+        button(t.buttonOut, `r:${gameId}:out`, "❌"),
+        button(t.buttonMyD6, `d:${campaignId}`, "🎲", 1),
       ],
     },
   ];
 }
 
 // A player's private d6 card (sent with the private flag; updates keep it private): unused d6s, plus ones used in the last day (so Undo is there).
-export function d6Card(campaignId: string, d6s: D6[], headline?: string, now = Date.now()) {
+export function d6Card(campaignId: string, d6s: D6[], headline?: string, t: TriviaText = DEFAULT_TEXT, now = Date.now()) {
   const shown = d6s.filter((d) => !d.used || now - (d.usedAt ?? 0) < 24 * 60 * 60 * 1000).slice(-20);
   const lines = shown.map((d) => (d.used ? `✅ ~~1d6 from ${d.label}~~ used` : `🎲 **1d6** from ${d.label}`));
   let content = headline ? `${headline}\n\n` : "";
   if (shown.length) {
     content += `**Your d6s**\n${lines.join("\n")}`;
-    if (shown.some((d) => !d.used)) content += "\n\nTap **Mark as used** once you've rolled it.";
-  } else content += "You don't have any d6s right now. Answer the trivia to try for one!";
+    if (shown.some((d) => !d.used)) content += `\n\n${t.markHint}`;
+  } else content += t.noD6;
   const buttons = shown.map((d) => ({
     type: 2,
     style: 2,
@@ -187,7 +189,7 @@ const privately = (content: string) =>
 
 // --- Outside calls ---
 
-async function notion(env: Env, path: string, method = "GET", body?: unknown): Promise<any> {
+export async function notion(env: Env, path: string, method = "GET", body?: unknown): Promise<any> {
   const res = await fetch(NOTION_API + path, {
     method,
     headers: { Authorization: `Bearer ${env.NOTION_TOKEN}`, "Notion-Version": NOTION_VERSION, "Content-Type": "application/json" },
@@ -197,7 +199,7 @@ async function notion(env: Env, path: string, method = "GET", body?: unknown): P
   return res.json();
 }
 
-async function discord(env: Env, path: string, method: string, body?: unknown): Promise<any> {
+export async function discord(env: Env, path: string, method: string, body?: unknown): Promise<any> {
   const res = await fetch(DISCORD_API + path, {
     method,
     headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
@@ -209,7 +211,7 @@ async function discord(env: Env, path: string, method: string, body?: unknown): 
 
 const text = (s: string) => [{ type: "text", text: { content: s.slice(0, 2000) } }];
 
-async function setQueueStatus(env: Env, pageId: string, status: string, note: string, url?: string) {
+export async function setQueueStatus(env: Env, pageId: string, status: string, note: string, url?: string) {
   const properties: Record<string, unknown> = { Status: { select: { name: status } }, "Bot note": { rich_text: text(note) } };
   if (url) properties["Posted message"] = { url };
   await notion(env, `/pages/${pageId}`, "PATCH", { properties });
@@ -245,7 +247,8 @@ async function firstCodeBlock(env: Env, pageId: string): Promise<string | undefi
 }
 
 // Posts one approved draft. Returns the number of outside calls made.
-async function postDraft(env: Env, page: any): Promise<number> {
+async function postDraft(env: Env, page: any, settings: Settings): Promise<number> {
+  const t = settings.text;
   const row = toQueueRow(page);
   let calls = 0;
   const fail = async (status: string, note: string) => {
@@ -262,7 +265,7 @@ async function postDraft(env: Env, page: any): Promise<number> {
     return calls;
   }
 
-  const campaign = CAMPAIGNS.find((c) => c.triviaTable === row.table);
+  const campaign = liveCampaigns(settings).find((c) => c.triviaTable === row.table);
   if (!campaign) return fail("Failed", `Unknown table "${row.table}".`);
   if (!campaign.triviaChannelId) return fail("Not live", "This table isn't set up for trivia on Lore Master yet. Paste the message by hand.");
   if (!(LETTERS as readonly string[]).includes(row.answer)) return fail("Failed", "Set Answer to A, B, C or D, then approve again.");
@@ -282,15 +285,15 @@ async function postDraft(env: Env, page: any): Promise<number> {
     start: new Date(Date.parse(row.start)).toISOString(),
     answer: row.answer,
     label: dateLabel(row.start, { weekday: "short", month: "short", day: "numeric" }),
-    body: cleanMessage(raw),
+    body: cleanMessage(raw, t.tapLine),
   };
 
   calls++;
   let posted: any;
   try {
     posted = await discord(env, `/channels/${game.channelId}/messages`, "POST", {
-      content: postContent(game, {}, Date.now() >= closeAt(game)),
-      components: postButtons(game.id, campaign.id),
+      content: postContent(game, {}, Date.now() >= closeAt(game, settings.closeBeforeMinutes), t),
+      components: postButtons(game.id, campaign.id, t),
       allowed_mentions: { parse: [] },
     });
   } catch (err) {
@@ -302,7 +305,7 @@ async function postDraft(env: Env, page: any): Promise<number> {
 
   calls++;
   try {
-    game.threadId = await startThread(env.DISCORD_BOT_TOKEN, game.channelId, game.messageId, `${dateLabel(row.start, { weekday: "long" })} game night`);
+    game.threadId = await startThread(env.DISCORD_BOT_TOKEN, game.channelId, game.messageId, fill(t.threadName, { weekday: dateLabel(row.start, { weekday: "long" }) }));
   } catch (err) {
     console.error("trivia thread failed", why(err)); // the pre-game step tries again
   }
@@ -324,10 +327,10 @@ async function postDraft(env: Env, page: any): Promise<number> {
   return calls;
 }
 
-async function editPost(env: Env, g: Game, rsvps: Record<string, Rsvp>, closed: boolean) {
+async function editPost(env: Env, g: Game, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT) {
   await discord(env, `/channels/${g.channelId}/messages/${g.messageId}`, "PATCH", {
-    content: postContent(g, rsvps, closed),
-    components: postButtons(g.id, g.campaign),
+    content: postContent(g, rsvps, closed, t),
+    components: postButtons(g.id, g.campaign, t),
     allowed_mentions: { parse: [] },
   });
 }
@@ -337,6 +340,9 @@ async function editPost(env: Env, g: Game, rsvps: Record<string, Rsvp>, closed: 
 // so the journal sync can stay within the per-run limit.
 export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
   if (!env.TRIVIA_DATA_SOURCE || !env.NOTION_TOKEN || !env.DISCORD_BOT_TOKEN) return 0;
+  const settings = await getSettings(env);
+  const t = settings.text;
+  const minutes = settings.closeBeforeMinutes;
   let calls = 1;
   const res = await notion(env, `/data_sources/${env.TRIVIA_DATA_SOURCE}/query`, "POST", {
     filter: { property: "Status", select: { equals: "Approved" } },
@@ -344,7 +350,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
   });
   for (const page of (res.results || []).slice(0, 2)) {
     try {
-      calls += await postDraft(env, page);
+      calls += await postDraft(env, page, settings);
     } catch (err) {
       console.error("trivia draft failed", why(err));
     }
@@ -359,24 +365,24 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
     if (now > start + FORGET_AFTER_MS) continue;
     keep.push(id);
     try {
-      if (now >= closeAt(g) && !g.pinged) {
+      if (now >= closeAt(g, minutes) && !g.pinged) {
         const rsvps = await loadRsvps(env, id);
         const going = Object.keys(rsvps).filter((u) => rsvps[u].s === "in");
         if (!g.threadId) {
           calls++;
-          g.threadId = await startThread(env.DISCORD_BOT_TOKEN, g.channelId, g.messageId, `${dateLabel(g.start, { weekday: "long" })} game night`).catch(
+          g.threadId = await startThread(env.DISCORD_BOT_TOKEN, g.channelId, g.messageId, fill(t.threadName, { weekday: dateLabel(g.start, { weekday: "long" }) })).catch(
             () => undefined,
           );
         }
         if (g.threadId && going.length) {
           calls++;
           await discord(env, `/channels/${g.threadId}/messages`, "POST", {
-            content: `${going.map((u) => `<@${u}>`).join(" ")} game starts in ${CLOSE_BEFORE_MINUTES} minutes! 🎲`,
+            content: clip(fill(t.ping, { mentions: going.map((u) => `<@${u}>`).join(" "), minutes }), 2000),
             allowed_mentions: { users: going.slice(0, 100) },
           });
         }
         calls++;
-        await editPost(env, g, rsvps, true);
+        await editPost(env, g, rsvps, true, t);
         g.pinged = true;
         g.renderedAt = now;
         await saveGame(env, g);
@@ -387,7 +393,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
       const touched = Number((await env.LORE.get(touchKey(id))) || 0);
       if (touched && now - touched < 3 * 60_000 && now - (g.renderedAt ?? 0) > 50_000) {
         calls++;
-        await editPost(env, g, await loadRsvps(env, id), now >= closeAt(g));
+        await editPost(env, g, await loadRsvps(env, id), now >= closeAt(g, minutes), t);
         g.renderedAt = now;
         await saveGame(env, g);
       }
@@ -444,23 +450,61 @@ async function addCheckbox(env: Env, pageId: string, label: string): Promise<str
 }
 
 // Hands out d6s won before the bot ran trivia (SEED_D6S in config.ts), once each.
-async function applySeeds(env: Env, campaignId: string, userId: string, names: string[], ctx: ExecutionContext) {
-  const lower = names.map((n) => n.trim().toLowerCase());
-  const mine = SEED_D6S.filter((s) => s.campaign === campaignId && s.names.some((n) => lower.includes(n.toLowerCase())));
-  if (!mine.length) return;
-  const fresh = [];
-  for (const s of mine) if (!(await env.LORE.get(seededKey(s.id)))) fresh.push(s);
+export interface PendingD6 {
+  id: string;
+  campaign: string;
+  names: string[]; // Discord names to match, lowercase
+  label: string;
+  addedAt: number;
+}
+
+export interface Player {
+  n: string; // display name
+  names: string[]; // nickname, display name, username
+}
+
+export async function loadPending(env: Env): Promise<PendingD6[]> {
+  return (await env.LORE.get<PendingD6[]>(PENDING, "json").catch(() => null)) ?? [];
+}
+export async function savePending(env: Env, list: PendingD6[]) {
+  await env.LORE.put(PENDING, JSON.stringify(list));
+}
+export async function loadPlayer(env: Env, campaign: string, userId: string): Promise<Player | null> {
+  return env.LORE.get<Player>(playerKey(campaign, userId), "json").catch(() => null);
+}
+
+// Remembers who a player is, so the dashboard can show names. Writes only on a change.
+async function rememberPlayer(env: Env, campaign: string, who: { userId: string; name: string; names: string[] }) {
+  const before = await loadPlayer(env, campaign, who.userId);
+  const next: Player = { n: who.name, names: who.names };
+  if (before && before.n === next.n && before.names.join("|") === next.names.join("|")) return;
+  await env.LORE.put(playerKey(campaign, who.userId), JSON.stringify(next));
+}
+
+// Hands out d6s won outside the bot, once each: the ones in SEED_D6S (config.ts) and
+// the ones Arri adds by Discord name on the dashboard.
+async function applySeeds(env: Env, campaignId: string, who: { userId: string; name: string; names: string[] }, ctx: ExecutionContext) {
+  await rememberPlayer(env, campaignId, who).catch((err) => console.error("trivia player save failed", why(err)));
+  const lower = who.names.map((n) => n.trim().toLowerCase());
+  const matches = (names: string[]) => names.some((n) => lower.includes(n.toLowerCase()));
+  const seeds = SEED_D6S.filter((x) => x.campaign === campaignId && matches(x.names));
+  const pending = await loadPending(env);
+  const mine = pending.filter((x) => x.campaign === campaignId && matches(x.names));
+  const fresh: { id: string; label: string }[] = [];
+  for (const x of seeds) if (!(await env.LORE.get(seededKey(x.id)))) fresh.push(x);
+  fresh.push(...mine);
   if (!fresh.length) return;
-  const d6s = await loadD6s(env, campaignId, userId);
-  for (const s of fresh) if (!d6s.some((d) => d.id === s.id)) d6s.push({ id: s.id, label: s.label, used: false });
-  await saveD6s(env, campaignId, userId, d6s);
-  for (const s of fresh) await env.LORE.put(seededKey(s.id), userId);
+  const d6s = await loadD6s(env, campaignId, who.userId);
+  for (const x of fresh) if (!d6s.some((d) => d.id === x.id)) d6s.push({ id: x.id, label: x.label, used: false });
+  await saveD6s(env, campaignId, who.userId, d6s);
+  for (const x of seeds) await env.LORE.put(seededKey(x.id), who.userId);
+  if (mine.length) await savePending(env, pending.filter((x) => !mine.includes(x)));
   const campaign = CAMPAIGNS.find((c) => c.id === campaignId);
-  if (campaign) ctx.waitUntil(linkCheckboxes(env, campaign, userId, names, fresh.map((s) => s.id)));
+  if (campaign) ctx.waitUntil(linkCheckboxes(env, campaign, who.userId, who.names, fresh.map((x) => x.id)));
 }
 
 // Finds or adds the character-page checkbox for each of these d6s.
-async function linkCheckboxes(env: Env, campaign: Campaign, userId: string, names: string[], ids: string[]) {
+export async function linkCheckboxes(env: Env, campaign: Campaign, userId: string, names: string[], ids: string[]) {
   try {
     const pageId = await findCharacterPage(env, campaign, userId, names);
     if (!pageId) return console.log("trivia: no character page for", userId, names.join(" / "));
@@ -482,15 +526,28 @@ async function linkCheckboxes(env: Env, campaign: Campaign, userId: string, name
   }
 }
 
-async function setCheckbox(env: Env, blockId: string, checked: boolean) {
+export async function setCheckbox(env: Env, blockId: string, checked: boolean) {
   await notion(env, `/blocks/${blockId}`, "PATCH", { to_do: { checked } });
 }
 
+// Flips a d6 between used and unused, and its checkbox with it. Returns the new list.
+export async function toggleD6(env: Env, campaignId: string, userId: string, d6Id: string, ctx: ExecutionContext): Promise<D6[]> {
+  const d6s = await loadD6s(env, campaignId, userId);
+  const d = d6s.find((x) => x.id === d6Id);
+  if (d) {
+    d.used = !d.used;
+    d.usedAt = d.used ? Date.now() : undefined;
+    await saveD6s(env, campaignId, userId, d6s);
+    if (d.blockId) ctx.waitUntil(setCheckbox(env, d.blockId, d.used).catch((err) => console.error("trivia checkbox update failed", why(err))));
+  }
+  return d6s;
+}
+
 // After a right answer: note it in the thread (no ping) and add the checkbox.
-async function afterWin(env: Env, g: Game, campaign: Campaign, userId: string, names: string[]) {
+async function afterWin(env: Env, g: Game, campaign: Campaign, userId: string, names: string[], t: TriviaText) {
   if (g.threadId) {
     await discord(env, `/channels/${g.threadId}/messages`, "POST", {
-      content: `<@${userId}> earned a d6 🎲`,
+      content: clip(fill(t.earnedNote, { player: `<@${userId}>` }), 2000),
       allowed_mentions: { parse: [] },
     }).catch((err) => console.error("trivia thread note failed", why(err)));
   }
@@ -511,29 +568,32 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
     .split(":");
   const who = clicker(interaction);
   if (!who.userId) return privately("Couldn't tell who clicked. Try again.");
+  const settings = await getSettings(env);
+  const t = settings.text;
+  const minutes = settings.closeBeforeMinutes;
 
   // Answer button: tv:a:<game>:<letter>
   if (kind === "a") {
     const g = await getGame(env, a);
     if (!g) return privately("This trivia isn't active anymore.");
-    if (Date.now() >= closeAt(g)) return privately("Answers are closed for this game.");
-    await applySeeds(env, g.campaign, who.userId, who.names, ctx);
-    if (await env.LORE.get(answerKey(g.id, who.userId))) return privately("You already answered. Tap **My d6** to see your d6s.");
+    if (Date.now() >= closeAt(g, minutes)) return privately(t.closed);
+    await applySeeds(env, g.campaign, who, ctx);
+    if (await env.LORE.get(answerKey(g.id, who.userId))) return privately(t.already);
     await env.LORE.put(answerKey(g.id, who.userId), b, { expirationTtl: KEEP_SECONDS });
-    if (b !== g.answer) return privately("Not this time. Better luck next week!");
+    if (b !== g.answer) return privately(t.wrong);
     const d6s = await loadD6s(env, g.campaign, who.userId);
     if (!d6s.some((d) => d.id === g.id)) d6s.push({ id: g.id, label: g.label, used: false });
     await saveD6s(env, g.campaign, who.userId, d6s);
     const campaign = CAMPAIGNS.find((c) => c.id === g.campaign);
-    if (campaign) ctx.waitUntil(afterWin(env, g, campaign, who.userId, who.names));
-    return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, ...d6Card(g.campaign, d6s, "🎲 **Correct!** You earned a **1d6** to add to any roll.") } });
+    if (campaign) ctx.waitUntil(afterWin(env, g, campaign, who.userId, who.names, t));
+    return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, ...d6Card(g.campaign, d6s, t.correct, t) } });
   }
 
   // Attendance button: tv:r:<game>:<in|maybe|out>
   if (kind === "r") {
     const g = await getGame(env, a);
     if (!g) return privately("This game isn't active anymore.");
-    await applySeeds(env, g.campaign, who.userId, who.names, ctx);
+    await applySeeds(env, g.campaign, who, ctx);
     const s = (["in", "maybe", "out"].includes(b) ? b : "in") as Rsvp["s"];
     const rsvp: Rsvp = { s, n: who.name };
     await env.LORE.put(`${rsvpPrefix(g.id)}${who.userId}`, "1", { expirationTtl: KEEP_SECONDS, metadata: rsvp });
@@ -541,27 +601,24 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
     const rsvps = await loadRsvps(env, g.id, { userId: who.userId, rsvp });
     return json({
       type: ResponseType.UPDATE_MESSAGE,
-      data: { content: postContent(g, rsvps, Date.now() >= closeAt(g)), components: postButtons(g.id, g.campaign), allowed_mentions: { parse: [] } },
+      data: {
+        content: postContent(g, rsvps, Date.now() >= closeAt(g, minutes), t),
+        components: postButtons(g.id, g.campaign, t),
+        allowed_mentions: { parse: [] },
+      },
     });
   }
 
   // My d6: tv:d:<campaign>
   if (kind === "d") {
-    await applySeeds(env, a, who.userId, who.names, ctx);
-    return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, ...d6Card(a, await loadD6s(env, a, who.userId)) } });
+    await applySeeds(env, a, who, ctx);
+    return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, ...d6Card(a, await loadD6s(env, a, who.userId), undefined, t) } });
   }
 
   // Mark as used / Undo on the private card: tv:u:<campaign>:<game>
   if (kind === "u") {
-    const d6s = await loadD6s(env, a, who.userId);
-    const d = d6s.find((x) => x.id === b);
-    if (d) {
-      d.used = !d.used;
-      d.usedAt = d.used ? Date.now() : undefined;
-      await saveD6s(env, a, who.userId, d6s);
-      if (d.blockId) ctx.waitUntil(setCheckbox(env, d.blockId, d.used).catch((err) => console.error("trivia checkbox update failed", why(err))));
-    }
-    return json({ type: ResponseType.UPDATE_MESSAGE, data: d6Card(a, d6s) });
+    const d6s = await toggleD6(env, a, who.userId, b, ctx);
+    return json({ type: ResponseType.UPDATE_MESSAGE, data: d6Card(a, d6s, undefined, t) });
   }
 
   return privately("Unknown button.");

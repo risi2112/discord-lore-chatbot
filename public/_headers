@@ -1,0 +1,4 @@
+/dashboard
+  X-Frame-Options: DENY
+  Cache-Control: no-store
+  Referrer-Policy: same-origin
