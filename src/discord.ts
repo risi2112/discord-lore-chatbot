@@ -189,13 +189,14 @@ export async function startThread(botToken: string, channelId: string, messageId
 export async function sendMessage(
   botToken: string,
   channelId: string,
-  message: { content?: string; embeds?: Embed[]; components?: unknown[]; ping?: string; file?: Upload },
+  message: { content?: string; embeds?: Embed[]; components?: unknown[]; ping?: string; file?: Upload; flags?: number },
 ): Promise<string | undefined> {
   const { body, headers } = messageBody(
     {
       content: message.content,
       embeds: message.embeds,
       components: message.components,
+      flags: message.flags,
       allowed_mentions: message.ping ? { users: [message.ping] } : { parse: [] },
     },
     message.file,

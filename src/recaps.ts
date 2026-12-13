@@ -245,11 +245,14 @@ export async function conversationFromRecapId(env: Env, convId: string): Promise
   return r ? recapConversation(r) : null;
 }
 
+const SUPPRESS_EMBEDS = 1 << 2; // no link previews under the post
+
+// A plain message (full width, like Arri's hand-posted TL;DRs): heading, paragraphs, a line of
+// links, and the Ask button. Falls back to a card if it won't fit in one message.
 export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
   const table = CAMPAIGNS.find((c) => c.id === r.campaign);
   const wiki = table?.playerWikiUrl;
   const audio = r.audioUrl || table?.podcastUrl;
-  // Links sit inside the card as plain text links (link buttons can't drop Discord's arrow icon).
   const links = [
     `📖 [Full recap](${r.url})`,
     wiki && `📚 [Notion wiki](${wiki})`,
@@ -257,16 +260,18 @@ export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
     audio && `🎧 [${r.audioUrl ? "Session audio" : "Podcast"}](${audio})`,
     r.videoUrl && `📺 [Livestream](${r.videoUrl})`,
   ].filter(Boolean).join("  ·  ");
-  const embed: Embed = {
-    title: clip(`TL;DR · ${recapLabel(r)}`, 256),
-    url: r.url,
-    description: clip(`${paragraphs(r.tldr)}\n\n${links}`, 4000),
-    color: RECAP_COLOR,
-  };
+  const heading = `## TL;DR · ${recapLabel(r)}`.replace(/\n/g, " ");
   const components = [
     { type: 1, components: [{ type: 2, style: 1, label: askLabel, emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${recapConvId(r)}` }] },
   ];
-  return { embeds: [embed], components };
+  const content = `${heading}\n${paragraphs(r.tldr)}\n\n${links}`;
+  if (content.length <= 2000) return { content, embeds: [] as Embed[], components, flags: SUPPRESS_EMBEDS };
+  const embed: Embed = {
+    title: clip(`TL;DR · ${recapLabel(r)}`, 256),
+    description: clip(`${paragraphs(r.tldr)}\n\n${links}`, 4000),
+    color: RECAP_COLOR,
+  };
+  return { content: "", embeds: [embed], components, flags: 0 };
 }
 
 // Where a table's TL;DR goes right now: its private test channel while testing.
