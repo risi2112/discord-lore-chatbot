@@ -64,6 +64,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "b4b4a215-c2e0-4d11-be91-bf35c484232b", // CoS Journals
     wikiDataSource: "43147c77-cb6b-81b2-b9a9-000b17ed1ed1", // CoS 1 Campaign Wiki
     logName: "CoS 1",
+    podcastUrl: "https://open.spotify.com/show/033Ew2iKphZR9upZmsmkN8",
     playerWikiUrl: "https://www.notion.so/43147c77cb6b815a97d5f08bd00a8412",
     guildId: "1134541915912679494",
     recapChannelId: "1250551621360947231", // #cos-recaps
@@ -79,6 +80,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "1fe47c77-cb6b-810f-8e40-000b5c3f0fac", // ToA2 Journals
     wikiDataSource: "d3e47c77-cb6b-8308-af35-872cf025328c", // ToA 2 Campaign Wiki
     logName: "ToA 2",
+    podcastUrl: "https://open.spotify.com/show/033PXTjyZaIN7u6m5sZWiD",
     playerWikiUrl: "https://www.notion.so/43347c77cb6b810ba2d4dcf749f4c906",
     guildId: "1378526922434416710",
     recapChannelId: "1378534094891257869", // #recaps on the ToA server
@@ -94,6 +96,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "1fe47c77-cb6b-819e-9e7f-000b368c31a5", // ToA Journals
     wikiDataSource: "9c047c77-cb6b-8228-902b-071e1b7216be", // AWA Campaign Wiki
     logName: "ToA",
+    podcastUrl: "https://open.spotify.com/show/033H6TyoDti5OUTA6BzHMJ",
     playerWikiUrl: "https://www.notion.so/43347c77cb6b816ab5efc8dba9679274",
     guildId: "1083077056960679987",
     recapChannelId: "1372359731934527518", // #awa-recaps
