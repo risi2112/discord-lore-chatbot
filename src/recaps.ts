@@ -28,6 +28,14 @@ export interface RecapParts {
   details?: SessionDetails;
 }
 
+// Notion paragraphs arrive one per line; Discord needs a blank line between them.
+export const paragraphs = (text: string) =>
+  text
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join("\n\n");
+
 const isHeading = (line: string) => /^#{1,3}\s/.test(line);
 const headingText = (line: string) => line.replace(/^#{1,3}\s+/, "").trim().toLowerCase();
 
@@ -49,7 +57,7 @@ export function recapParts(body: string): RecapParts {
 
   const tl = section(lines, ["tl;dr", "tldr", "tl; dr"]);
   if (tl) {
-    const text = tl.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    const text = paragraphs(tl.join("\n"));
     if (text) out.tldr = text;
   }
 
@@ -89,6 +97,8 @@ export interface StoredRecap {
   date?: string;
   tldr: string;
   url: string;
+  audioUrl?: string; // the page's Audio Log field
+  videoUrl?: string; // the page's YT Livestream field
   seenAt: number;
   posts: PostedRecap[];
 }
@@ -170,10 +180,16 @@ export async function noteRecap(env: Env, budget: Budget, c: Campaign, row: Row,
       date: row.props["Session Date"] || parts.details?.date,
       tldr: parts.tldr,
       url: pageUrl(row.id),
+      audioUrl: webUrl(row.props["Audio Log"]),
+      videoUrl: webUrl(row.props["YT Livestream"] || row.props["YT Live Stream"]),
       seenAt: prev?.seenAt ?? Date.now(),
       posts: prev?.posts ?? [],
     };
-    if (JSON.stringify(prev) !== JSON.stringify(next)) await saveRecap(env, next);
+    if (JSON.stringify(prev) !== JSON.stringify(next)) {
+      await saveRecap(env, next);
+      // Already posted? Keep the cards in step (a fixed typo, an audio link added later).
+      if (prev && next.posts.length && cardChanged(prev, next)) notes.push(await refreshPosts(env, next));
+    }
   }
   return notes.join("; ") || undefined;
 }
@@ -181,6 +197,26 @@ export async function noteRecap(env: Env, budget: Budget, c: Campaign, row: Row,
 // --- Posting ---
 
 export const RECAP_COLOR = 0x7f77dd;
+
+const webUrl = (u?: string) => (u && /^https?:\/\//i.test(u.trim()) ? u.trim() : undefined);
+
+function cardChanged(a: StoredRecap, b: StoredRecap): boolean {
+  const pick = (r: StoredRecap) => JSON.stringify([r.title, r.session, r.tldr, r.url, r.audioUrl, r.videoUrl]);
+  return pick(a) !== pick(b);
+}
+
+async function refreshPosts(env: Env, r: StoredRecap): Promise<string> {
+  let ok = 0;
+  for (const p of r.posts) {
+    const res = await fetch(`https://discord.com/api/v10/channels/${p.channelId}/messages/${p.messageId}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify(recapMessage(r)),
+    }).catch(() => null);
+    if (res?.ok) ok++;
+  }
+  return `updated ${ok} posted TL;DR card${ok === 1 ? "" : "s"}`;
+}
 
 export function recapLabel(r: Pick<StoredRecap, "session" | "title">): string {
   return r.session != null ? `Session ${r.session}: ${r.title}` : r.title;
@@ -210,20 +246,23 @@ export async function conversationFromRecapId(env: Env, convId: string): Promise
 }
 
 export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
+  const wiki = CAMPAIGNS.find((c) => c.id === r.campaign)?.playerWikiUrl;
   const embed: Embed = {
     title: clip(`TL;DR · ${recapLabel(r)}`, 256),
     url: r.url,
-    description: clip(r.tldr, 4000),
+    description: clip(paragraphs(r.tldr), 4000),
     color: RECAP_COLOR,
   };
+  const link = (label: string, emoji: string, url: string) => ({ type: 2, style: 5, label, emoji: { name: emoji }, url });
+  const links = [
+    link("Full recap", "📖", r.url),
+    wiki && link("Player wiki", "📚", wiki),
+    r.audioUrl && link("Session audio", "🎧", r.audioUrl),
+    r.videoUrl && link("Livestream", "📺", r.videoUrl),
+  ].filter(Boolean);
   const components = [
-    {
-      type: 1,
-      components: [
-        { type: 2, style: 2, label: askLabel, emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${recapConvId(r)}` },
-        { type: 2, style: 5, label: "Read the full recap", url: r.url },
-      ],
-    },
+    { type: 1, components: [{ type: 2, style: 2, label: askLabel, emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${recapConvId(r)}` }] },
+    { type: 1, components: links },
   ];
   return { embeds: [embed], components };
 }

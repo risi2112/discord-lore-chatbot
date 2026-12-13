@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import type { Campaign } from "../src/config";
 import { Budget, toRow } from "../src/notion";
-import { conversationFromRecapId, listRecaps, noteRecap, postRecap, recapMessage, recapParts } from "../src/recaps";
+import { conversationFromRecapId, listRecaps, noteRecap, paragraphs, postRecap, recapMessage, recapParts } from "../src/recaps";
 import { FakeKV, jsonRes, mockFetch } from "./helpers";
 
 let restore: (() => void) | undefined;
@@ -17,6 +17,10 @@ const campaign: Campaign = {
   logName: "CoS 2",
   triviaTable: "CoS2",
 };
+
+test("paragraphs puts a blank line between Notion paragraphs", () => {
+  assert.equal(paragraphs("One.\nTwo.\n\n\nThree."), "One.\n\nTwo.\n\nThree.");
+});
 
 const BODY = `## Lights Out
 The whole party lay unconscious.
@@ -119,9 +123,11 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
   assert.ok(res.ok);
   assert.equal(sentTo, "1581029869842735157"); // the private test channel, not #cos2-recaps
   assert.equal(sent.embeds[0].title, "TL;DR · Session 21: Tainted Vats");
-  const buttons = sent.components[0].components;
-  assert.equal(buttons[0].custom_id, "followup:recap-cos2-43547c77cb6b80cfb885f22bc6833323");
-  assert.equal(buttons[1].url, "https://www.notion.so/43547c77cb6b80cfb885f22bc6833323");
+  assert.equal(sent.components[0].components[0].custom_id, "followup:recap-cos2-43547c77cb6b80cfb885f22bc6833323");
+  const links = sent.components[1].components;
+  assert.equal(links[0].url, "https://www.notion.so/43547c77cb6b80cfb885f22bc6833323");
+  assert.deepEqual(links.map((b: any) => b.label), ["Full recap", "Player wiki"]); // no audio or stream on the page yet
+  assert.match(sent.embeds[0].description, /vat room\.\n\nIt was/);
   assert.deepEqual(sent.allowed_mentions, { parse: [] });
 
   // The follow-up conversation knows the table and starts from the TL;DR, even once expired.
@@ -136,4 +142,38 @@ test("recapMessage keeps long TL;DRs inside Discord's limits", () => {
   const msg = recapMessage({ campaign: "cos2", pageId: "a".repeat(32), title: "T".repeat(300), tldr: "x".repeat(5000), url: "https://www.notion.so/x", seenAt: 0, posts: [] });
   assert.ok(msg.embeds[0].title!.length <= 256);
   assert.ok(msg.embeds[0].description!.length <= 4000);
+});
+
+test("the card links the wiki and the session audio, and posted cards update when the page changes", async () => {
+  const kv = new FakeKV();
+  const env: any = { LORE: kv, NOTION_TOKEN: "n", DISCORD_BOT_TOKEN: "b" };
+  const edits: any[] = [];
+  const m = mockFetch((url, init) => {
+    if (url.includes("discord.com/api/v10/channels/") && init.method === "PATCH") {
+      edits.push(JSON.parse(String(init.body)));
+      return jsonRes({});
+    }
+    if (url.includes("discord.com/api/v10/channels/")) return jsonRes({ id: "msg1" });
+  });
+  restore = m.restore;
+  const cos2: Campaign = { ...campaign, playerWikiUrl: "https://www.notion.so/wiki" };
+  const page = (audio: string | null) =>
+    toRow({
+      object: "page",
+      id: "43547c77-cb6b-80cf-b885-f22bc6833323",
+      last_edited_time: "e",
+      properties: {
+        Page: { type: "title", title: [{ plain_text: "Tainted Vats" }] },
+        Session: { type: "number", number: 20 },
+        "Audio Log": { type: "url", url: audio },
+      },
+    });
+  await noteRecap(env, new Budget(10), cos2, page(null), BODY);
+  await postRecap(env, "cos2", "43547c77cb6b80cfb885f22bc6833323");
+  const note = await noteRecap(env, new Budget(10), cos2, page("https://creators.spotify.com/ep1"), BODY);
+  assert.match(note!, /updated 1 posted TL;DR card/);
+  const labels = edits[0].components[1].components.map((b: any) => b.label);
+  assert.deepEqual(labels, ["Full recap", "Player wiki", "Session audio"]);
+  const real = recapMessage({ campaign: "cos2", pageId: "x", title: "T", tldr: "a", url: "https://www.notion.so/x", seenAt: 0, posts: [] });
+  assert.equal(real.components[1].components[1].label, "Player wiki");
 });
