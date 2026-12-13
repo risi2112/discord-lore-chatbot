@@ -48,6 +48,7 @@ export const CAMPAIGNS: Campaign[] = [
     journalsDataSource: "2ad47c77-cb6b-8188-a6b2-000b15ec8417", // CoS Journals 2
     wikiDataSource: "99447c77-cb6b-820e-8858-0713969d0693", // CoS 2 Campaign Wiki
     logName: "CoS 2",
+    podcastUrl: "https://open.spotify.com/show/033IMuw7tRiY2XOQiajZab",
     playerWikiUrl: "https://www.notion.so/43047c77cb6b81ff8b4fccefa0e436ce",
     guildId: "1083077056960679987",
     recapChannelId: "1430277568803897367", // #cos2-recaps
