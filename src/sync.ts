@@ -135,6 +135,7 @@ export async function syncCampaign(
     if (live.has(id)) continue;
     if (ps.itemId) await search.items.delete(ps.itemId).catch(() => {});
     await env.LORE.delete(blocksKey(id)).catch(() => {});
+    await env.LORE.delete(`recap:${c.id}:${id.replace(/-/g, "")}`).catch(() => {}); // its TL;DR leaves the dashboard too
     delete state.pages[id];
     removed++;
     dirty = true;
