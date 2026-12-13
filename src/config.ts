@@ -25,6 +25,7 @@ export interface Campaign {
   guildId?: string; // the Discord server, for links to the posted trivia
   recapChannelId?: string; // where this table's TL;DRs go once testing is over
   playerWikiUrl?: string; // linked under each TL;DR
+  podcastUrl?: string; // the table's podcast page, linked when a recap has no Audio Log episode link
 }
 
 // While testing, every table's TL;DR goes here instead (Arri's private #awa-ask-the-journal).

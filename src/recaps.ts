@@ -246,7 +246,9 @@ export async function conversationFromRecapId(env: Env, convId: string): Promise
 }
 
 export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
-  const wiki = CAMPAIGNS.find((c) => c.id === r.campaign)?.playerWikiUrl;
+  const table = CAMPAIGNS.find((c) => c.id === r.campaign);
+  const wiki = table?.playerWikiUrl;
+  const audio = r.audioUrl || table?.podcastUrl;
   const embed: Embed = {
     title: clip(`TL;DR · ${recapLabel(r)}`, 256),
     url: r.url,
@@ -257,7 +259,7 @@ export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
   const links = [
     link("Full recap", "📖", r.url),
     wiki && link("Player wiki", "📚", wiki),
-    r.audioUrl && link("Session audio", "🎧", r.audioUrl),
+    audio && link(r.audioUrl ? "Session audio" : "Podcast", "🎧", audio),
     r.videoUrl && link("Livestream", "📺", r.videoUrl),
   ].filter(Boolean);
   const components = [
