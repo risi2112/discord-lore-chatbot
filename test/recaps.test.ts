@@ -122,17 +122,17 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
   const res = await postRecap(env, "cos2", "43547c77cb6b80cfb885f22bc6833323");
   assert.ok(res.ok);
   assert.equal(sentTo, "1581029869842735157"); // the private test channel, not #cos2-recaps
-  assert.match(sent.content, /^## TL;DR · Session 21: Tainted Vats\n/);
-  assert.equal(sent.flags, 4); // no link previews
+  assert.equal(sent.embeds[0].title, "TL;DR · Session 21: Tainted Vats");
+  assert.equal(sent.embeds[0].url, undefined); // a plain heading, not a link
   assert.equal(sent.components[0].components[0].custom_id, "followup:recap-cos2-43547c77cb6b80cfb885f22bc6833323");
   assert.equal(sent.components.length, 1); // only the Ask button; the links live in the card
   assert.equal(sent.components[0].components[0].style, 1);
-  const d = sent.content;
+  const d = sent.embeds[0].description;
   assert.match(d, /📖 \[Full recap\]\(https:\/\/www\.notion\.so\/43547c77cb6b80cfb885f22bc6833323\)/);
   assert.match(d, /📚 \[Notion wiki\]/);
   assert.match(d, /🧠 \[Notebook wiki\]\(https:\/\/notebook\.google\.com\/notebook\/594c23ff/);
   assert.match(d, /🎧 \[Podcast\]\(https:\/\/open\.spotify\.com\/show\//); // no episode link yet: the table's podcast page
-  assert.match(sent.content, /vat room\.\n\nIt was/);
+  assert.match(sent.embeds[0].description, /vat room\.\n\nIt was/);
   assert.deepEqual(sent.allowed_mentions, { parse: [] });
 
   // The follow-up conversation knows the table and starts from the TL;DR, even once expired.
@@ -145,9 +145,6 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
 
 test("recapMessage keeps long TL;DRs inside Discord's limits", () => {
   const msg = recapMessage({ campaign: "cos2", pageId: "a".repeat(32), title: "T".repeat(300), tldr: "x".repeat(5000), url: "https://www.notion.so/x", seenAt: 0, posts: [] });
-  assert.equal(msg.content, ""); // too long for a plain message: falls back to a card
   assert.ok(msg.embeds[0].title!.length <= 256);
   assert.ok(msg.embeds[0].description!.length <= 4000);
-  const short = recapMessage({ campaign: "cos2", pageId: "a".repeat(32), title: "T", tldr: "x", url: "https://www.notion.so/x", seenAt: 0, posts: [] });
-  assert.ok(short.content.length <= 2000 && short.embeds.length === 0);
 });
