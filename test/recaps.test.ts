@@ -126,7 +126,7 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
   assert.equal(sent.components[0].components[0].custom_id, "followup:recap-cos2-43547c77cb6b80cfb885f22bc6833323");
   const links = sent.components[1].components;
   assert.equal(links[0].url, "https://www.notion.so/43547c77cb6b80cfb885f22bc6833323");
-  assert.deepEqual(links.map((b: any) => b.label), ["Full recap", "Player wiki"]); // no audio or stream on the page yet
+  assert.deepEqual(links.map((b: any) => b.label), ["Full recap", "Player wiki", "Podcast"]); // no episode link yet: the table's podcast page
   assert.match(sent.embeds[0].description, /vat room\.\n\nIt was/);
   assert.deepEqual(sent.allowed_mentions, { parse: [] });
 
