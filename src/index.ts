@@ -324,7 +324,9 @@ async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionCo
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
   // A TL;DR post sits in a recaps channel that isn't an /ask channel: its conversation names the table.
   const stored = (await loadConversation(env, convId).catch(() => null)) ?? (await conversationFromRecapId(env, convId).catch(() => null));
-  const campaign = where.campaign ?? CAMPAIGNS.find((c) => c.id === stored?.campaign);
+  // The card decides the table, not the channel: a TL;DR posted in another table's channel
+  // (like the private test channel) still answers from its own table's journal.
+  const campaign = CAMPAIGNS.find((c) => c.id === stored?.campaign) ?? where.campaign;
   if (!campaign) return notLinked(where.channelId);
   const question = String(findInput(interaction.data.components, "question") ?? "").trim();
   const asker = askerOf(interaction);
