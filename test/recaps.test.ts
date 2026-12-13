@@ -124,9 +124,12 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
   assert.equal(sentTo, "1581029869842735157"); // the private test channel, not #cos2-recaps
   assert.equal(sent.embeds[0].title, "TL;DR · Session 21: Tainted Vats");
   assert.equal(sent.components[0].components[0].custom_id, "followup:recap-cos2-43547c77cb6b80cfb885f22bc6833323");
-  const links = sent.components[1].components;
-  assert.equal(links[0].url, "https://www.notion.so/43547c77cb6b80cfb885f22bc6833323");
-  assert.deepEqual(links.map((b: any) => b.label), ["Full recap", "Player wiki", "Podcast"]); // no episode link yet: the table's podcast page
+  assert.equal(sent.components.length, 1); // only the Ask button; the links live in the card
+  assert.equal(sent.components[0].components[0].style, 1);
+  const d = sent.embeds[0].description;
+  assert.match(d, /📖 \[Full recap\]\(https:\/\/www\.notion\.so\/43547c77cb6b80cfb885f22bc6833323\)/);
+  assert.match(d, /📚 \[Player wiki\]/);
+  assert.match(d, /🎧 \[Podcast\]\(https:\/\/open\.spotify\.com\/show\//); // no episode link yet: the table's podcast page
   assert.match(sent.embeds[0].description, /vat room\.\n\nIt was/);
   assert.deepEqual(sent.allowed_mentions, { parse: [] });
 
@@ -172,8 +175,6 @@ test("the card links the wiki and the session audio, and posted cards update whe
   await postRecap(env, "cos2", "43547c77cb6b80cfb885f22bc6833323");
   const note = await noteRecap(env, new Budget(10), cos2, page("https://creators.spotify.com/ep1"), BODY);
   assert.match(note!, /updated 1 posted TL;DR card/);
-  const labels = edits[0].components[1].components.map((b: any) => b.label);
-  assert.deepEqual(labels, ["Full recap", "Player wiki", "Session audio"]);
-  const real = recapMessage({ campaign: "cos2", pageId: "x", title: "T", tldr: "a", url: "https://www.notion.so/x", seenAt: 0, posts: [] });
-  assert.equal(real.components[1].components[1].label, "Player wiki");
+  assert.match(edits[0].embeds[0].description, /🎧 \[Session audio\]\(https:\/\/creators\.spotify\.com\/ep1\)/);
+  assert.doesNotMatch(edits[0].embeds[0].description, /Podcast/);
 });

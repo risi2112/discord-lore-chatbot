@@ -249,22 +249,21 @@ export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
   const table = CAMPAIGNS.find((c) => c.id === r.campaign);
   const wiki = table?.playerWikiUrl;
   const audio = r.audioUrl || table?.podcastUrl;
+  // Links sit inside the card as plain text links (link buttons can't drop Discord's arrow icon).
+  const links = [
+    `📖 [Full recap](${r.url})`,
+    wiki && `📚 [Player wiki](${wiki})`,
+    audio && `🎧 [${r.audioUrl ? "Session audio" : "Podcast"}](${audio})`,
+    r.videoUrl && `📺 [Livestream](${r.videoUrl})`,
+  ].filter(Boolean).join("  ·  ");
   const embed: Embed = {
     title: clip(`TL;DR · ${recapLabel(r)}`, 256),
     url: r.url,
-    description: clip(paragraphs(r.tldr), 4000),
+    description: clip(`${paragraphs(r.tldr)}\n\n${links}`, 4000),
     color: RECAP_COLOR,
   };
-  const link = (label: string, emoji: string, url: string) => ({ type: 2, style: 5, label, emoji: { name: emoji }, url });
-  const links = [
-    link("Full recap", "📖", r.url),
-    wiki && link("Player wiki", "📚", wiki),
-    audio && link(r.audioUrl ? "Session audio" : "Podcast", "🎧", audio),
-    r.videoUrl && link("Livestream", "📺", r.videoUrl),
-  ].filter(Boolean);
   const components = [
-    { type: 1, components: [{ type: 2, style: 2, label: askLabel, emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${recapConvId(r)}` }] },
-    { type: 1, components: links },
+    { type: 1, components: [{ type: 2, style: 1, label: askLabel, emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${recapConvId(r)}` }] },
   ];
   return { embeds: [embed], components };
 }
