@@ -1,5 +1,5 @@
 import { answer } from "./answer";
-import { BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, playerColor, type Campaign } from "./config";
+import { BOT_NAME, BOT_PICTURE, BRANDING_VERSION, CAMPAIGNS, playerColor, type Campaign } from "./config";
 import { campaignForChannelIn, getSettings } from "./settings";
 import {
   THREAD_FULL_NOTE,
@@ -40,6 +40,7 @@ import type { Env } from "./env";
 import { loadProgress, syncCampaign, type CampaignContext } from "./sync";
 import { TRIVIA_PREFIX, handleTriviaComponent, triviaTick } from "./trivia";
 import { handleDashboard } from "./dashboard";
+import { conversationFromRecapId } from "./recaps";
 
 // The schedule fires every minute. A campaign with pages still to load syncs
 // every time; one that is caught up only checks Notion every 5th minute.
@@ -68,7 +69,7 @@ export async function ensureBranding(env: Env): Promise<void> {
   if ((await env.LORE.get("branding-version")) === BRANDING_VERSION) return;
   const res = await env.ASSETS.fetch(new Request(`https://assets.local/${BOT_PICTURE}`));
   if (!res.ok) return console.error("bot picture missing", res.status);
-  const problems = await setBotPicture(env.DISCORD_BOT_TOKEN, new Uint8Array(await res.arrayBuffer()));
+  const problems = await setBotPicture(env.DISCORD_BOT_TOKEN, new Uint8Array(await res.arrayBuffer()), BOT_NAME);
   if (problems.length) console.error("bot picture", problems.join("; "));
   else await env.LORE.put("branding-version", BRANDING_VERSION);
 }
@@ -312,17 +313,19 @@ function findInput(components: any[] | undefined, id: string): string | undefine
 // "Follow up" button: open the pop-up with a text box (unless the thread is full).
 async function handleFollowUpButton(interaction: any, env: Env): Promise<Response> {
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
-  const conv = await loadConversation(env, convId).catch(() => null);
+  const conv = (await loadConversation(env, convId).catch(() => null)) ?? (await conversationFromRecapId(env, convId).catch(() => null));
   if (threadFull(conv)) return privately(THREAD_FULL_NOTE);
-  return json({ type: ResponseType.MODAL, data: followUpModal(convId, cardSummary(interaction.message)) });
+  return json({ type: ResponseType.MODAL, data: followUpModal(convId, conv?.about ?? cardSummary(interaction.message)) });
 }
 
 // The pop-up was submitted: answer in the conversation's thread, opening it if needed.
 async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionContext): Promise<Response> {
   const where = await whereFrom(interaction, env);
-  const campaign = where.campaign;
-  if (!campaign) return notLinked(where.channelId);
   const convId = String(interaction.data.custom_id).slice(FOLLOW_UP_PREFIX.length);
+  // A TL;DR post sits in a recaps channel that isn't an /ask channel: its conversation names the table.
+  const stored = (await loadConversation(env, convId).catch(() => null)) ?? (await conversationFromRecapId(env, convId).catch(() => null));
+  const campaign = where.campaign ?? CAMPAIGNS.find((c) => c.id === stored?.campaign);
+  if (!campaign) return notLinked(where.channelId);
   const question = String(findInput(interaction.data.components, "question") ?? "").trim();
   const asker = askerOf(interaction);
   const cardMessageId: string | undefined = interaction.message?.id;
@@ -336,14 +339,16 @@ async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionCo
           body: JSON.stringify({ content, flags: EPHEMERAL }),
         }).catch(() => undefined);
 
-      const conv: Conversation = (await loadConversation(env, convId)) ?? { campaign: campaign.id, title: question, turns: [] };
+      const conv: Conversation = (await loadConversation(env, convId)) ?? stored ?? { campaign: campaign.id, title: question, turns: [] };
       if (threadFull(conv)) {
         await tellAsker(THREAD_FULL_NOTE);
         return;
       }
 
       // Which thread to answer in.
-      let threadId = where.inThread ? where.channelId : conv.threadId;
+      // In a TL;DR's thread, whereFrom can't tell it's a thread (the recaps channel isn't linked).
+      const inThread = where.inThread || (!!conv.threadId && where.channelId === conv.threadId);
+      let threadId = inThread ? where.channelId : conv.threadId;
       const anchor = conv.cardMessageId || cardMessageId;
       if (!threadId && where.channelId && anchor) {
         try {
@@ -354,7 +359,7 @@ async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionCo
           if (msg.includes("160004")) threadId = anchor;
           else {
             console.error("thread failed", msg);
-            await tellAsker("Couldn't open a follow-up thread. Lore Master may need permission to create threads in this channel. Ask Arri.");
+            await tellAsker("Couldn't open a follow-up thread. Shadow Broker may need permission to create threads in this channel. Ask Arri.");
             return;
           }
         }
@@ -367,7 +372,7 @@ async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionCo
 
       const placeholder = await sendMessage(env.DISCORD_BOT_TOKEN, threadId, { content: "*Checking the journal…*" });
       if (!placeholder) {
-        await tellAsker("Couldn't post in the follow-up thread. Lore Master may need permission to send messages in threads. Ask Arri.");
+        await tellAsker("Couldn't post in the follow-up thread. Shadow Broker may need permission to send messages in threads. Ask Arri.");
         return;
       }
       const { embed, log, picture } = await makeCard(env, campaign, question, asker, conv.turns);
@@ -449,7 +454,7 @@ export default {
         await ensureBranding(env).catch((err) => console.error("branding failed", err));
       })(),
     );
-    return new Response("Arri Helper is running.", { status: 200 });
+    return new Response("Shadow Broker is running.", { status: 200 });
   },
 
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

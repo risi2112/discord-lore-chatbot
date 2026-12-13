@@ -17,6 +17,7 @@ export interface Conversation {
   threadId?: string;
   threadAnswers?: number; // answers posted in the follow-up thread so far
   cardMessageId?: string; // the first answer card, which the follow-up thread hangs off
+  about?: { question: string; answer: string }; // shown in the follow-up pop-up (TL;DR posts)
 }
 
 // Follow-ups per thread, so the bot stays a lookup tool rather than a chat partner.

@@ -2,12 +2,13 @@
 // anything not set there falls back to the defaults in config.ts and wrangler.jsonc,
 // so the bot works the same before anything is saved.
 
-import { CAMPAIGNS, PERSONA, type Campaign } from "./config";
+import { CAMPAIGNS, PERSONA, RECAP_TEST_CHANNEL_ID, type Campaign } from "./config";
 import type { Env } from "./env";
 
 export interface CampaignSettings {
   askChannelIds: string[]; // channels where /ask answers from this campaign
   triviaChannelId: string; // where approved trivia posts; "" = not live
+  recapChannelId: string; // where TL;DRs post once testing is off; "" = none
 }
 
 // Every message the trivia feature sends. {braces} are filled in by the bot.
@@ -39,6 +40,8 @@ export interface Settings {
   closeBeforeMinutes: number;
   campaigns: Record<string, CampaignSettings>;
   text: TriviaText;
+  recapTestMode: boolean; // true = every TL;DR goes to recapTestChannelId
+  recapTestChannelId: string;
 }
 
 export const DEFAULT_TEXT: TriviaText = {
@@ -87,13 +90,16 @@ export const TEXT_LIMITS: Record<keyof TriviaText, number> = {
 
 export function defaultSettings(env: Pick<Env, "ANSWER_MODEL">): Settings {
   const campaigns: Record<string, CampaignSettings> = {};
-  for (const c of CAMPAIGNS) campaigns[c.id] = { askChannelIds: [...c.channelIds], triviaChannelId: c.triviaChannelId ?? "" };
+  for (const c of CAMPAIGNS)
+    campaigns[c.id] = { askChannelIds: [...c.channelIds], triviaChannelId: c.triviaChannelId ?? "", recapChannelId: c.recapChannelId ?? "" };
   return {
     persona: PERSONA,
     answerModel: env.ANSWER_MODEL === "claude" ? "claude" : "workers-ai",
     closeBeforeMinutes: 30,
     campaigns,
     text: { ...DEFAULT_TEXT },
+    recapTestMode: true,
+    recapTestChannelId: RECAP_TEST_CHANNEL_ID,
   };
 }
 
@@ -104,7 +110,10 @@ const cache = new WeakMap<object, { at: number; value: Settings }>();
 function merge(base: Settings, saved: Partial<Settings> | null): Settings {
   if (!saved) return base;
   const out: Settings = { ...base, text: { ...base.text }, campaigns: { ...base.campaigns } };
-  if (typeof saved.persona === "string" && saved.persona.trim()) out.persona = saved.persona;
+  // The bot was renamed from Lore Master to Shadow Broker; carry a saved persona over.
+  if (typeof saved.persona === "string" && saved.persona.trim()) out.persona = saved.persona.replace(/\bLore Master\b/g, "Shadow Broker");
+  if (typeof saved.recapTestMode === "boolean") out.recapTestMode = saved.recapTestMode;
+  if (typeof saved.recapTestChannelId === "string") out.recapTestChannelId = saved.recapTestChannelId;
   if (saved.answerModel === "claude" || saved.answerModel === "workers-ai") out.answerModel = saved.answerModel;
   if (Number.isFinite(saved.closeBeforeMinutes)) out.closeBeforeMinutes = Number(saved.closeBeforeMinutes);
   for (const [k, v] of Object.entries(saved.text ?? {})) {
@@ -115,6 +124,7 @@ function merge(base: Settings, saved: Partial<Settings> | null): Settings {
     out.campaigns[id] = {
       askChannelIds: Array.isArray(c.askChannelIds) ? c.askChannelIds.map(String) : out.campaigns[id].askChannelIds,
       triviaChannelId: typeof c.triviaChannelId === "string" ? c.triviaChannelId : out.campaigns[id].triviaChannelId,
+      recapChannelId: typeof c.recapChannelId === "string" ? c.recapChannelId : out.campaigns[id].recapChannelId,
     };
   }
   return out;
@@ -152,6 +162,12 @@ export async function saveSettings(env: Env, input: any): Promise<{ ok: true; se
     if (!Number.isInteger(n) || n < 0 || n > 24 * 60) errors.push("Close-and-ping time must be a whole number of minutes, 0 to 1440.");
     else next.closeBeforeMinutes = n;
   }
+  if (input.recapTestMode !== undefined) next.recapTestMode = !!input.recapTestMode;
+  if (input.recapTestChannelId !== undefined) {
+    const v = String(input.recapTestChannelId ?? "").trim();
+    if (v && !snowflake(v)) errors.push("The TL;DR test channel isn't a valid Discord channel.");
+    else next.recapTestChannelId = v;
+  }
   if (input.text !== undefined) {
     for (const [k, v] of Object.entries(input.text ?? {})) {
       const key = k as keyof TriviaText;
@@ -168,8 +184,10 @@ export async function saveSettings(env: Env, input: any): Promise<{ ok: true; se
       const ask = Array.isArray(c?.askChannelIds) ? c.askChannelIds.map((s: unknown) => String(s).trim()).filter(Boolean) : next.campaigns[id].askChannelIds;
       const trivia = typeof c?.triviaChannelId === "string" ? c.triviaChannelId.trim() : next.campaigns[id].triviaChannelId;
       if (ask.some((s: string) => !snowflake(s))) errors.push(`${name}: an /ask channel isn't a valid Discord channel.`);
+      const recap = typeof c?.recapChannelId === "string" ? c.recapChannelId.trim() : next.campaigns[id].recapChannelId;
       if (trivia && !snowflake(trivia)) errors.push(`${name}: the trivia channel isn't a valid Discord channel.`);
-      next.campaigns[id] = { askChannelIds: [...new Set<string>(ask)], triviaChannelId: trivia };
+      if (recap && !snowflake(recap)) errors.push(`${name}: the TL;DR channel isn't a valid Discord channel.`);
+      next.campaigns[id] = { askChannelIds: [...new Set<string>(ask)], triviaChannelId: trivia, recapChannelId: recap };
     }
     // A channel can answer for only one campaign.
     const seen = new Map<string, string>();

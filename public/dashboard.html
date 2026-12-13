@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Lore Master · Dashboard</title>
+<title>Shadow Broker · Dashboard</title>
 <link rel="icon" href="/pen-d20.png">
 <style>
 :root {
@@ -92,7 +92,7 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 <script>
 "use strict";
 const $app = document.getElementById("app");
-const state = { tab: location.hash.slice(1) || "trivia", settings: null, saved: null, defaultText: null, campaigns: [], guilds: [], d6: null, queue: null, me: null };
+const state = { recaps: null, tab: location.hash.slice(1) || "recaps", settings: null, saved: null, defaultText: null, campaigns: [], guilds: [], d6: null, queue: null, me: null };
 
 // --- helpers ---
 function h(tag, attrs, ...kids) {
@@ -172,7 +172,7 @@ function renderLogin(info = {}) {
   };
   $app.replaceChildren(h("div", { class: "login" },
     h("img", { src: "/pen-d20.png", alt: "" }),
-    h("h1", {}, "Lore Master"),
+    h("h1", {}, "Shadow Broker"),
     h("p", { class: "muted" }, "Settings for trivia, d6s and answers."),
     info.discordLogin !== false ? h("button", { class: "discord-btn", onclick: () => (location.href = "/auth/login") }, "Log in with Discord") : null,
     info.passwordLogin !== false ? h("details", { style: "margin-top:22px;text-align:left" },
@@ -182,10 +182,10 @@ function renderLogin(info = {}) {
 }
 
 // --- tabs ---
-const TABS = [["trivia", "Trivia"], ["d6s", "d6s"], ["queue", "Trivia queue"], ["answers", "Answers"]];
+const TABS = [["recaps", "Recaps"], ["trivia", "Trivia"], ["d6s", "d6s"], ["queue", "Trivia queue"], ["answers", "Answers"]];
 function shell(content) {
   return [
-    h("header", {}, h("img", { src: "/pen-d20.png", alt: "" }), h("h1", {}, "Lore Master"),
+    h("header", {}, h("img", { src: "/pen-d20.png", alt: "" }), h("h1", {}, "Shadow Broker"),
       h("div", { class: "who" }, `Signed in as ${state.me?.name ?? ""}`, h("a", { href: "/auth/logout" }, "Log out"))),
     h("nav", { role: "tablist" }, TABS.map(([id, label]) => h("button", { role: "tab", "aria-selected": String(state.tab === id), onclick: () => { state.tab = id; location.hash = id; render(); load(); } }, label))),
     h("main", {}, content),
@@ -193,7 +193,7 @@ function shell(content) {
 }
 function render() {
   if (!state.me) return;
-  const view = { trivia: viewTrivia, d6s: viewD6s, queue: viewQueue, answers: viewAnswers }[state.tab] || viewTrivia;
+  const view = { recaps: viewRecaps, trivia: viewTrivia, d6s: viewD6s, queue: viewQueue, answers: viewAnswers }[state.tab] || viewTrivia;
   $app.replaceChildren(...shell(view()));
 }
 
@@ -230,7 +230,7 @@ function refreshPreview() {
   const t = state.settings.text;
   const post = `Last session ended with the party at the gates of Vallaki…\n\n✨ ❓ **Trivia Time!** ❓ ✨\n\nWhich of these is **NOT** true?\n- **A)** …\n- **B)** …\n- **C)** …\n- **D)** …\n\n${t.tapLine}\n\n**${t.playing}:** June, Marco · **${t.maybe}:** Dee`;
   previewEl.replaceChildren(
-    h("div", {}, h("span", { class: "name" }, "Lore Master"), h("span", { class: "app" }, "APP")),
+    h("div", {}, h("span", { class: "name" }, "Shadow Broker"), h("span", { class: "app" }, "APP")),
     h("div", {}, md(post)),
     h("div", { class: "pbtns" }, ["A", "B", "C", "D"].map((l) => h("span", {}, l))),
     h("div", { class: "pbtns" }, h("span", {}, "✅ " + t.buttonIn), h("span", {}, "🤔 " + t.buttonMaybe), h("span", {}, "❌ " + t.buttonOut), h("span", { class: "blurple" }, "🎲 " + t.buttonMyD6)),
@@ -266,7 +266,7 @@ function viewAnswers() {
   if (!s) return h("p", { class: "muted" }, "Loading…");
   return [
     h("section", { class: "card" }, h("h2", {}, "Persona"),
-      h("p", { class: "sub" }, "How Lore Master talks when it answers /ask. The rules that keep answers to the recaps, short and spoiler-free stay on no matter what you write here."),
+      h("p", { class: "sub" }, "How Shadow Broker talks when it answers /ask. The rules that keep answers to the recaps, short and spoiler-free stay on no matter what you write here."),
       h("textarea", { rows: 4, value: s.persona, oninput: (e) => setS((x) => (x.persona = e.target.value)) }),
       s.persona !== state.defaults.persona ? h("button", { class: "link", onclick: () => { setS((x) => (x.persona = state.defaults.persona)); render(); } }, "Reset to default") : null),
     h("section", { class: "card" }, h("h2", {}, "Who writes the answers"),
@@ -335,6 +335,45 @@ function viewD6s() {
   ];
 }
 
+// --- Recaps ---
+function viewRecaps() {
+  const s = state.settings, r = state.recaps;
+  if (!s) return h("p", { class: "muted" }, "Loading…");
+  const tableName = (id) => state.campaigns.find((c) => c.id === id)?.name ?? id;
+  const where = s.recapTestMode ? channelName(s.recapTestChannelId) || "your test channel" : null;
+  const openLink = (p) => `https://discord.com/channels/${p.guildId || "@me"}/${p.channelId}/${p.messageId}`;
+  return [
+    h("section", { class: "card" }, h("h2", {}, "Where TL;DRs post"),
+      h("label", { class: "field", style: "display:flex;gap:10px;align-items:flex-start" },
+        h("input", { type: "checkbox", checked: s.recapTestMode, onchange: (e) => { setS((x) => (x.recapTestMode = e.target.checked)); render(); } }),
+        h("div", {}, h("strong", {}, "Testing: post every table's TL;DR to one private channel"),
+          h("div", { class: "muted", style: "font-size:14px" }, "Players don't see anything while this is on. Turn it off (and save) when you're ready for the real recaps channels."))),
+      s.recapTestMode ? h("label", { class: "field" }, h("span", {}, "Test channel"),
+        channelSelect(s.recapTestChannelId || "", (v) => setS((x) => (x.recapTestChannelId = v)))) : null,
+      h("div", { class: "grid2" }, state.campaigns.map((c) => h("label", { class: "field" }, h("span", {}, c.name),
+        channelSelect(s.campaigns[c.id]?.recapChannelId || "", (v) => setS((x) => (x.campaigns[c.id].recapChannelId = v)), { none: "No TL;DR channel" })))),
+      h("small", { class: "muted" }, "Save at the bottom of the page after changing these.")),
+    h("section", { class: "card" }, h("h2", {}, "Recaps"),
+      h("p", { class: "sub" }, "Each FLR with a TL;DR section shows up here a few minutes after it's saved in Notion. Read it, then Post. " +
+        (where ? `Posts go to ${where} while testing is on.` : "Posts go to each table's TL;DR channel.")),
+      !r ? h("p", { class: "muted" }, "Loading…") : r.length ? r.map((x) => h("div", { class: "live-card", style: "margin:12px 0" },
+        h("div", {}, h("strong", {}, `${tableName(x.campaign)} · ${x.session != null ? "Session " + x.session + ": " : ""}${x.title}`),
+          x.date ? h("span", { class: "muted", style: "margin-left:8px" }, x.date) : null,
+          " ", h("a", { href: x.url, target: "_blank", rel: "noopener" }, "Open in Notion")),
+        h("div", { style: "margin:8px 0;white-space:pre-wrap" }, x.tldr),
+        h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap" },
+          h("button", { class: "btn" + (x.posts.some((p) => !p.test) ? "" : " primary"), onclick: async () => {
+            const live = x.posts.some((p) => !p.test);
+            if (!confirm(live && !s.recapTestMode ? "This was already posted for real. Post it again?" : `Post this TL;DR to ${where || "the table's channel"}?`)) return;
+            const res = await api("/api/recaps/post", "POST", { campaign: x.campaign, pageId: x.pageId });
+            if (!res.ok) return toast(res.data.error || "Couldn't post.");
+            toast("Posted"); await loadRecaps();
+          } }, x.posts.length ? "Post again" : "Post"),
+          ...x.posts.map((p) => h("a", { href: openLink(p), target: "_blank", rel: "noopener" }, `${p.test ? "Test post" : "Posted"} ${fmtTime(new Date(p.at).toISOString())}`))))) :
+        h("p", { class: "empty" }, "No recaps with a TL;DR yet. They appear once an FLR written with the new instructions is saved.")),
+  ];
+}
+
 // --- Queue ---
 function viewQueue() {
   const q = state.queue;
@@ -350,7 +389,7 @@ function viewQueue() {
         g.out.length ? h("div", {}, `Can't make it: ${g.out.join(", ")}`) : null,
         h("div", { class: "muted", style: "margin-top:4px" }, `${g.answers} answered · ${g.right} right`)))) : h("p", { class: "empty" }, "Nothing live right now.")),
     h("section", { class: "card" }, h("h2", {}, "Trivia queue"),
-      h("p", { class: "sub" }, "Drafts the daily task writes, newest game first. Approve sends one to Lore Master right away."),
+      h("p", { class: "sub" }, "Drafts the daily task writes, newest game first. Approve sends one to Shadow Broker right away."),
       q.error ? h("p", { class: "errors" }, "Couldn't read the queue: " + q.error) : null,
       q.rows.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Draft", "Table", "Game", "Answer", "Status", ""].map((t) => h("th", {}, t)))),
         h("tbody", {}, q.rows.map((r) => h("tr", {},
@@ -375,10 +414,12 @@ async function loadSettings() {
 }
 async function loadD6() { state.d6 = (await api("/api/d6s")).data; render(); }
 async function loadQueue() { state.queue = (await api("/api/queue")).data; render(); }
+async function loadRecaps() { state.recaps = (await api("/api/recaps")).data.recaps || []; render(); }
 async function load() {
   try {
     if (state.tab === "d6s") await loadD6();
     if (state.tab === "queue") await loadQueue();
+    if (state.tab === "recaps") await loadRecaps();
   } catch (e) { /* signed out */ }
 }
 async function boot() {

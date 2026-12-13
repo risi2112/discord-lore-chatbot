@@ -252,12 +252,12 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-// Sets the bot's profile picture and the app icon (the dot in the command menu).
-export async function setBotPicture(botToken: string, png: Uint8Array): Promise<string[]> {
+// Sets the bot's profile picture, name, and the app icon (the dot in the command menu).
+export async function setBotPicture(botToken: string, png: Uint8Array, username?: string): Promise<string[]> {
   const image = `data:image/png;base64,${toBase64(png)}`;
   const headers = { Authorization: `Bot ${botToken}`, "content-type": "application/json" };
   const problems: string[] = [];
-  const user = await fetch(`${DISCORD_API}/users/@me`, { method: "PATCH", headers, body: JSON.stringify({ avatar: image }) });
+  const user = await fetch(`${DISCORD_API}/users/@me`, { method: "PATCH", headers, body: JSON.stringify(username ? { avatar: image, username } : { avatar: image }) });
   if (!user.ok) problems.push(`profile picture: ${user.status} ${(await user.text()).slice(0, 200)}`);
   const app = await fetch(`${DISCORD_API}/applications/@me`, { method: "PATCH", headers, body: JSON.stringify({ icon: image }) });
   if (!app.ok) problems.push(`app icon: ${app.status} ${(await app.text()).slice(0, 200)}`);

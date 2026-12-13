@@ -267,7 +267,7 @@ async function postDraft(env: Env, page: any, settings: Settings): Promise<numbe
 
   const campaign = liveCampaigns(settings).find((c) => c.triviaTable === row.table);
   if (!campaign) return fail("Failed", `Unknown table "${row.table}".`);
-  if (!campaign.triviaChannelId) return fail("Not live", "This table isn't set up for trivia on Lore Master yet. Paste the message by hand.");
+  if (!campaign.triviaChannelId) return fail("Not live", "This table isn't set up for trivia on Shadow Broker yet. Paste the message by hand.");
   if (!(LETTERS as readonly string[]).includes(row.answer)) return fail("Failed", "Set Answer to A, B, C or D, then approve again.");
   if (!row.start.includes("T") || Number.isNaN(Date.parse(row.start))) {
     return fail("Failed", "Game start needs a date and a time, then approve again.");
@@ -298,7 +298,7 @@ async function postDraft(env: Env, page: any, settings: Settings): Promise<numbe
     });
   } catch (err) {
     console.error("trivia post failed", why(err));
-    return fail("Failed", "Couldn't post in the game channel. Lore Master may be missing permission to send messages there.");
+    return fail("Failed", "Couldn't post in the game channel. Shadow Broker may be missing permission to send messages there.");
   }
   game.messageId = posted.id;
   game.renderedAt = Date.now();

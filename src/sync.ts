@@ -7,6 +7,7 @@
 import type { Campaign } from "./config";
 import { searchFor, type Env } from "./env";
 import { Budget, OutOfBudget, pageText, queryAll, type Row, type TextBlock } from "./notion";
+import { noteRecap } from "./recaps";
 
 type Kind = "journal" | "wiki";
 
@@ -160,6 +161,11 @@ export async function syncCampaign(
         itemId = res.id;
       }
       await env.LORE.put(blocksKey(e.row.id), JSON.stringify(blocks));
+      // A new FLR: copy its Session Details into the fields and keep its TL;DR for posting.
+      if (e.kind === "journal" && body) {
+        const r = await noteRecap(env, budget, c, e.row, body);
+        if (r) note = note ? `${note}; ${r}` : r;
+      }
       state.pages[e.row.id] = { edited: e.row.edited, itemId, v: INDEX_VERSION };
       indexed++;
       dirty = true;

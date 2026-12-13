@@ -8,6 +8,7 @@ import { CAMPAIGNS } from "./config";
 import { json } from "./discord";
 import type { Env } from "./env";
 import { DEFAULT_TEXT, defaultSettings, getSettings, saveSettings } from "./settings";
+import { listRecaps, postRecap } from "./recaps";
 import {
   closeAt,
   discord,
@@ -373,6 +374,17 @@ async function handleApi(req: Request, env: Env, ctx: ExecutionContext, url: URL
     case "POST /api/d6s/pending/remove": {
       await savePending(env, (await loadPending(env)).filter((p) => p.id !== body.id));
       return json({ ok: true });
+    }
+
+    case "GET /api/recaps": {
+      const s = await getSettings(env);
+      return json({ recaps: await listRecaps(env), testMode: s.recapTestMode });
+    }
+
+    case "POST /api/recaps/post": {
+      if (!CAMPAIGNS.some((c) => c.id === body.campaign) || typeof body.pageId !== "string") return json({ error: "Unknown recap." }, 400);
+      const r = await postRecap(env, body.campaign, body.pageId);
+      return r.ok ? json({ ok: true, post: r.post }) : json({ error: r.error }, 400);
     }
 
     case "GET /api/queue":

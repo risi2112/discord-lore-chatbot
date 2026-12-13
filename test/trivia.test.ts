@@ -99,7 +99,7 @@ test("an approved draft is posted with buttons and a thread, and never shows the
   assert.ok(sent.some((s) => s.url.endsWith("/messages/msg1/threads") && s.body.name === "Thursday game night"));
   const status = sent.find((s) => s.url.endsWith(`/pages/${PAGE}`))!;
   assert.equal(status.body.properties.Status.select.name, "Posted");
-  assert.equal(status.body.properties["Posted message"].url, `https://discord.com/channels/g1/${TEST_CHANNEL}/msg1`);
+  assert.equal(status.body.properties["Posted message"].url, `https://discord.com/channels/1083077056960679987/${TEST_CHANNEL}/msg1`); // the table's server, from config
   // A second run doesn't post again.
   const before = sent.length;
   await triviaTick(e, BEFORE + 60_000);
