@@ -387,6 +387,8 @@ async function handleFollowUpSubmit(interaction: any, env: Env, ctx: ExecutionCo
         components,
       });
       await deleteMessage(env.DISCORD_BOT_TOKEN, threadId, placeholder);
+      // Bots can't open a thread on someone's screen, so hand the asker a one-tap link to it.
+      if (!where.inThread && where.channelId !== threadId) await tellAsker(`💬 Your answer is in the thread: <#${threadId}>`);
       await rememberTurn(env, convId, conv, question, log.answer, true);
       await logToNotion(env, campaign, question, asker, log);
     })(),
