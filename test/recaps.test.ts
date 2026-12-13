@@ -128,7 +128,8 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
   assert.equal(sent.components[0].components[0].style, 1);
   const d = sent.embeds[0].description;
   assert.match(d, /📖 \[Full recap\]\(https:\/\/www\.notion\.so\/43547c77cb6b80cfb885f22bc6833323\)/);
-  assert.match(d, /📚 \[Player wiki\]/);
+  assert.match(d, /📚 \[Notion wiki\]/);
+  assert.match(d, /🧠 \[Notebook wiki\]\(https:\/\/notebook\.google\.com\/notebook\/594c23ff/);
   assert.match(d, /🎧 \[Podcast\]\(https:\/\/open\.spotify\.com\/show\//); // no episode link yet: the table's podcast page
   assert.match(sent.embeds[0].description, /vat room\.\n\nIt was/);
   assert.deepEqual(sent.allowed_mentions, { parse: [] });

@@ -252,7 +252,8 @@ export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
   // Links sit inside the card as plain text links (link buttons can't drop Discord's arrow icon).
   const links = [
     `📖 [Full recap](${r.url})`,
-    wiki && `📚 [Player wiki](${wiki})`,
+    wiki && `📚 [Notion wiki](${wiki})`,
+    table?.notebookUrl && `🧠 [Notebook wiki](${table.notebookUrl})`,
     audio && `🎧 [${r.audioUrl ? "Session audio" : "Podcast"}](${audio})`,
     r.videoUrl && `📺 [Livestream](${r.videoUrl})`,
   ].filter(Boolean).join("  ·  ");
