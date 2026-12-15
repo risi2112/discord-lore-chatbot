@@ -219,7 +219,7 @@ test("players keep the same card color, and there are three command names", () =
   assert.equal(playerColor("111"), playerColor("111"));
   const colors = new Set(["1", "22", "333", "4444", "55555", "666666"].map(playerColor));
   assert.ok(colors.size >= 4);
-  assert.deepEqual(COMMANDS.map((x) => x.name), ["ask", "q", "helper"]);
+  assert.deepEqual(COMMANDS.map((x) => x.name), ["ask", "q", "helper", "Edit game"]);
 });
 
 test("sets the bot picture and app icon once", async () => {

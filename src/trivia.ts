@@ -9,7 +9,7 @@
 //   show but nobody is pinged), and a checkbox is added to their character's wiki page.
 // - The correct letter never appears in Discord.
 // - 30 minutes before the game, answers close and the thread pings everyone who's in.
-//   That is the only ping.
+//   Apart from that, only Arri's own changes (a new time, a cancellation) ping; see manage.ts.
 
 import { CAMPAIGNS, SEED_D6S, type Campaign } from "./config";
 import { DEFAULT_TEXT, fill, getSettings, liveCampaigns, type Settings, type TriviaText } from "./settings";
@@ -31,7 +31,7 @@ const KEEP_SECONDS = 90 * 24 * 60 * 60;
 const FORGET_AFTER_MS = 12 * 60 * 60 * 1000; // stop watching a game 12 hours after it starts
 const LETTERS = ["A", "B", "C", "D"] as const;
 // Raise this when the buttons change, so posts that are already up get redrawn once.
-const POST_LAYOUT = 2;
+const POST_LAYOUT = 3;
 
 // --- Storage ---
 
@@ -48,7 +48,15 @@ export interface Game {
   pinged?: boolean;
   renderedAt?: number;
   layout?: number; // the POST_LAYOUT the post was last drawn with
+  pingedStart?: string; // the start time that was pinged for, so a moved game pings again
+  note?: string; // a line from Arri to the players
+  off?: boolean; // cancelled
+  why?: string; // the message shown with a cancellation
 }
+
+// What Arri changed after posting. Kept under its own key and laid over the game on every
+// read, so the schedule saving an older copy of the game can never undo an edit.
+export type GameEdit = Partial<Pick<Game, "body" | "start" | "note" | "off" | "why">>;
 
 export interface Rsvp {
   s: "in" | "out";
@@ -65,6 +73,7 @@ export interface D6 {
 
 const OPEN = "trivia:open";
 const gameKey = (id: string) => `trivia:game:${id}`;
+const editKey = (id: string) => `trivia:edit:${id}`;
 const answerKey = (id: string, user: string) => `trivia:ans:${id}:${user}`;
 const rsvpPrefix = (id: string) => `trivia:rsvp:${id}:`;
 const touchKey = (id: string) => `trivia:touch:${id}`;
@@ -78,8 +87,19 @@ export const PENDING = "trivia:pending";
 export const closeAt = (g: Pick<Game, "start">, minutes = 30) => Date.parse(g.start) - minutes * 60_000;
 
 export async function getGame(env: Env, id: string): Promise<Game | null> {
-  return env.LORE.get<Game>(gameKey(id), "json").catch(() => null);
+  const g = await env.LORE.get<Game>(gameKey(id), "json").catch(() => null);
+  return g && { ...g, ...(await env.LORE.get<GameEdit>(editKey(id), "json")) };
 }
+export async function editGame(env: Env, g: Game, change: GameEdit): Promise<Game> {
+  const edit = { ...(await env.LORE.get<GameEdit>(editKey(g.id), "json")), ...change };
+  await env.LORE.put(editKey(g.id), JSON.stringify(edit), { expirationTtl: KEEP_SECONDS });
+  // Have the schedule redraw the post for a few minutes, in case a click in between used the old copy.
+  await env.LORE.put(touchKey(g.id), String(Date.now()), { expirationTtl: KEEP_SECONDS });
+  const open = await getOpen(env);
+  if (!open.includes(g.id)) await setOpen(env, [...open, g.id]);
+  return { ...g, ...edit };
+}
+export const touchedAt = async (env: Env, id: string) => Number((await env.LORE.get(touchKey(id))) || 0);
 async function saveGame(env: Env, g: Game) {
   await env.LORE.put(gameKey(g.id), JSON.stringify(g), { expirationTtl: KEEP_SECONDS });
 }
@@ -141,10 +161,22 @@ export function rosterText(rsvps: Record<string, Rsvp>, closed: boolean, t: Triv
   return parts.join(" · ") + (closed ? `\n*${t.answersClosed}*` : "");
 }
 
-export const postContent = (g: Pick<Game, "body">, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT) =>
-  clip(`${g.body}\n\n${rosterText(rsvps, closed, t)}`, 2000);
+// Discord shows this in each reader's own time zone.
+export const whenTag = (start: string) => `<t:${Math.floor(Date.parse(start) / 1000)}:F>`;
 
-export function postButtons(gameId: string, campaignId: string, t: TriviaText = DEFAULT_TEXT): unknown[] {
+type Shown = Pick<Game, "body"> & Partial<Pick<Game, "start" | "note" | "off" | "why">>;
+export function postContent(g: Shown, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT): string {
+  const top: string[] = [];
+  if (g.off) top.push(`## ❌ This game is cancelled${g.why ? `\n${g.why}` : ""}`);
+  if (g.start) top.push(g.off ? `🗓️ ~~${whenTag(g.start)}~~` : `🗓️ **${whenTag(g.start)}**`);
+  if (g.note) top.push(`📝 ${g.note}`);
+  const head = top.length ? `${top.join("\n")}\n\n` : "";
+  // A cancelled game keeps its trivia but not its attendance list.
+  const tail = g.off ? (closed ? `\n\n*${t.answersClosed}*` : "") : `\n\n${rosterText(rsvps, closed, t)}`;
+  return clip(head + clip(g.body, Math.max(200, 2000 - head.length - tail.length)) + tail, 2000);
+}
+
+export function postButtons(gameId: string, campaignId: string, t: TriviaText = DEFAULT_TEXT, off = false): unknown[] {
   const button = (label: string, id: string, emoji?: string, style = 2) => ({
     type: 2,
     style,
@@ -157,8 +189,7 @@ export function postButtons(gameId: string, campaignId: string, t: TriviaText = 
     {
       type: 1,
       components: [
-        button(t.buttonIn, `r:${gameId}:in`, "💻"),
-        button(t.buttonOut, `r:${gameId}:out`, "❌"),
+        ...(off ? [] : [button(t.buttonIn, `r:${gameId}:in`, "💻"), button(t.buttonOut, `r:${gameId}:out`, "❌")]),
         button(t.buttonMyD6, `d:${campaignId}`, "🎲", 1),
       ],
     },
@@ -185,7 +216,7 @@ export function d6Card(campaignId: string, d6s: D6[], headline?: string, t: Triv
   return { content, components: rows, allowed_mentions: { parse: [] } };
 }
 
-const privately = (content: string) =>
+export const privately = (content: string) =>
   json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, content, allowed_mentions: { parse: [] } } });
 
 // --- Outside calls ---
@@ -237,7 +268,7 @@ export function toQueueRow(page: any): QueueRow {
   };
 }
 
-function dateLabel(iso: string, opts: Intl.DateTimeFormatOptions) {
+export function dateLabel(iso: string, opts: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, ...opts }).format(new Date(iso)).replace(/,/g, "");
 }
 
@@ -384,13 +415,23 @@ async function postApprovedRecap(env: Env, page: any): Promise<number> {
   return done("Posted", `${res.post.test ? "Posted in the test channel" : "Posted in Discord"} at ${dateLabel(new Date().toISOString(), { hour: "numeric", minute: "2-digit" })}.`, url);
 }
 
-async function editPost(env: Env, g: Game, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT) {
+export async function editPost(env: Env, g: Game, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT) {
   await discord(env, `/channels/${g.channelId}/messages/${g.messageId}`, "PATCH", {
     content: postContent(g, rsvps, closed, t),
-    components: postButtons(g.id, g.campaign, t),
+    components: postButtons(g.id, g.campaign, t, g.off),
     allowed_mentions: { parse: [] },
   });
 }
+
+// The game's thread, opened now if it couldn't be when the post went up.
+export async function ensureThread(env: Env, g: Game, t: TriviaText): Promise<string | undefined> {
+  if (!g.threadId) {
+    g.threadId = await startThread(env.DISCORD_BOT_TOKEN, g.channelId, g.messageId, threadName(g, t)).catch(() => undefined);
+    if (g.threadId) await saveGame(env, g);
+  }
+  return g.threadId;
+}
+export const threadName = (g: Pick<Game, "start">, t: TriviaText) => fill(t.threadName, { weekday: dateLabel(g.start, { weekday: "long" }) });
 
 // Runs every minute. Posts approved drafts, refreshes attendance lists, and pings
 // players 30 minutes before each game. Returns the number of outside calls made,
@@ -422,16 +463,14 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
     if (now > start + FORGET_AFTER_MS) continue;
     keep.push(id);
     try {
-      if (now >= closeAt(g, minutes) && !g.pinged) {
+      if (now >= closeAt(g, minutes) && !(g.pinged && (g.pingedStart ?? g.start) === g.start)) {
         const rsvps = await loadRsvps(env, id);
         const going = Object.keys(rsvps).filter((u) => rsvps[u].s === "in");
-        if (!g.threadId) {
+        if (!g.off && !g.threadId) {
           calls++;
-          g.threadId = await startThread(env.DISCORD_BOT_TOKEN, g.channelId, g.messageId, fill(t.threadName, { weekday: dateLabel(g.start, { weekday: "long" }) })).catch(
-            () => undefined,
-          );
+          await ensureThread(env, g, t);
         }
-        if (g.threadId && going.length) {
+        if (!g.off && g.threadId && going.length) {
           calls++;
           await discord(env, `/channels/${g.threadId}/messages`, "POST", {
             content: clip(fill(t.ping, { mentions: going.map((u) => `<@${u}>`).join(" "), minutes }), 2000),
@@ -441,6 +480,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
         calls++;
         await editPost(env, g, rsvps, true, t);
         g.pinged = true;
+        g.pingedStart = g.start;
         g.renderedAt = now;
         g.layout = POST_LAYOUT;
         await saveGame(env, g);
@@ -654,6 +694,7 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
     const g = await getGame(env, a);
     if (!g) return privately("This game isn't active anymore.");
     await applySeeds(env, g.campaign, who, ctx);
+    if (g.off) return privately("This game is cancelled. You can still answer the trivia.");
     if (b !== "in" && b !== "out") return privately("That button was removed. Tap **I'm in** or **Can't make it** instead.");
     const rsvp: Rsvp = { s: b, n: who.name };
     await env.LORE.put(`${rsvpPrefix(g.id)}${who.userId}`, "1", { expirationTtl: KEEP_SECONDS, metadata: rsvp });
@@ -663,7 +704,7 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
       type: ResponseType.UPDATE_MESSAGE,
       data: {
         content: postContent(g, rsvps, Date.now() >= closeAt(g, minutes), t),
-        components: postButtons(g.id, g.campaign, t),
+        components: postButtons(g.id, g.campaign, t, g.off),
         allowed_mentions: { parse: [] },
       },
     });

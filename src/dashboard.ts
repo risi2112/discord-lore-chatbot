@@ -7,6 +7,7 @@
 import { CAMPAIGNS } from "./config";
 import { json } from "./discord";
 import type { Env } from "./env";
+import { ownerIds } from "./manage";
 import { DEFAULT_TEXT, defaultSettings, getSettings, saveSettings } from "./settings";
 import { listRecaps, postRecap } from "./recaps";
 import {
@@ -98,21 +99,6 @@ export async function readSession(env: Env, req: Request): Promise<Session | nul
   }
 }
 
-// The Discord app's owner (or its team members), plus anyone in DASHBOARD_USER_IDS.
-async function allowedUsers(env: Env): Promise<Set<string>> {
-  const ids = new Set((env.DASHBOARD_USER_IDS || "").split(",").map((s) => s.trim()).filter(Boolean));
-  let owners = await env.LORE.get<string[]>("dashboard:owners", "json").catch(() => null);
-  if (!owners) {
-    const app = await discord(env, "/applications/@me", "GET").catch(() => null);
-    owners = [];
-    if (app?.owner?.id) owners.push(String(app.owner.id));
-    for (const m of app?.team?.members || []) if (m?.user?.id) owners.push(String(m.user.id));
-    if (owners.length) await env.LORE.put("dashboard:owners", JSON.stringify(owners), { expirationTtl: 6 * 3600 });
-  }
-  for (const o of owners) ids.add(o);
-  return ids;
-}
-
 const redirectUri = (env: Env, req: Request) => `${env.PUBLIC_URL || new URL(req.url).origin}/auth/callback`;
 
 function page(title: string, message: string, status = 200): Response {
@@ -163,7 +149,7 @@ async function handleAuth(req: Request, env: Env, url: URL): Promise<Response> {
     const meRes = await fetch("https://discord.com/api/v10/users/@me", { headers: { Authorization: `Bearer ${token.access_token}` } });
     if (!meRes.ok) return page("Login didn't finish", "Couldn't read your Discord account. Try again.", 400);
     const me: any = await meRes.json();
-    if (!(await allowedUsers(env)).has(String(me.id))) return page("Not allowed", "This dashboard is only for the bot's owner.", 403);
+    if (!(await ownerIds(env)).has(String(me.id))) return page("Not allowed", "This dashboard is only for the bot's owner.", 403);
     const session = await makeSession(env, String(me.id), me.global_name || me.username || "you");
     const headers = new Headers({ location: "/dashboard" });
     headers.append("set-cookie", cookie(SESSION_COOKIE, session, SESSION_DAYS * 86_400));
@@ -298,6 +284,7 @@ async function queueOverview(env: Env) {
       start: g.start,
       closesAt: new Date(closeAt(g, settings.closeBeforeMinutes)).toISOString(),
       pinged: !!g.pinged,
+      cancelled: !!g.off,
       playing: names("in"),
       out: names("out"),
       answers: answers.length,

@@ -40,6 +40,7 @@ import type { Env } from "./env";
 import { loadProgress, syncCampaign, type CampaignContext } from "./sync";
 import { TRIVIA_PREFIX, handleTriviaComponent, triviaTick } from "./trivia";
 import { handleDashboard } from "./dashboard";
+import { MANAGE_COMMAND, MANAGE_PREFIX, handleManage, handleManageCommand, manageTick } from "./manage";
 import { conversationFromRecapId } from "./recaps";
 
 // The schedule fires every minute. A campaign with pages still to load syncs
@@ -53,7 +54,7 @@ function adminOk(req: Request, env: Env): boolean {
 
 // Registers /ask with Discord the first time the schedule runs (and again
 // whenever COMMANDS_VERSION changes), so no manual step is needed.
-const COMMANDS_VERSION = "3"; // bump when COMMANDS change
+const COMMANDS_VERSION = "4"; // bump when COMMANDS change
 
 export async function ensureCommands(env: Env): Promise<void> {
   if (!env.DISCORD_BOT_TOKEN) return;
@@ -413,7 +414,13 @@ async function handleInteraction(req: Request, env: Env, ctx: ExecutionContext):
   if (interaction.type === InteractionType.APPLICATION_COMMAND && (COMMAND_NAMES as readonly string[]).includes(interaction.data?.name)) {
     return handleCommand(interaction, env, ctx);
   }
+  if (interaction.type === InteractionType.APPLICATION_COMMAND && interaction.data?.name === MANAGE_COMMAND) {
+    return handleManageCommand(interaction, env);
+  }
   const customId: string = interaction.data?.custom_id ?? "";
+  if ((interaction.type === InteractionType.MESSAGE_COMPONENT || interaction.type === InteractionType.MODAL_SUBMIT) && customId.startsWith(MANAGE_PREFIX)) {
+    return handleManage(interaction, env, ctx);
+  }
   if (interaction.type === InteractionType.MESSAGE_COMPONENT && customId.startsWith(TRIVIA_PREFIX)) {
     return handleTriviaComponent(interaction, env, ctx);
   }
@@ -471,7 +478,11 @@ export default {
           console.error("trivia failed", err instanceof Error ? err.message : String(err));
           return 1;
         });
-        const results = await syncAll(env, new Date(event.scheduledTime).getUTCMinutes(), undefined, triviaCalls);
+        const manageCalls = await manageTick(env).catch((err) => {
+          console.error("manage failed", err instanceof Error ? err.message : String(err));
+          return 1;
+        });
+        const results = await syncAll(env, new Date(event.scheduledTime).getUTCMinutes(), undefined, triviaCalls + manageCalls);
         if (Object.keys(results).length) console.log("sync", JSON.stringify(results));
       })(),
     );

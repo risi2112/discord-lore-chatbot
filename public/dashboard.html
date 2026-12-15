@@ -228,7 +228,7 @@ let previewEl;
 function refreshPreview() {
   if (!previewEl) return;
   const t = state.settings.text;
-  const post = `Last session ended with the party at the gates of Vallaki…\n\n✨ ❓ **Trivia Time!** ❓ ✨\n\nWhich of these is **NOT** true?\n- **A)** …\n- **B)** …\n- **C)** …\n- **D)** …\n\n${t.tapLine}\n\n**${t.playing}:** June, Marco · **${t.cantMake}:** Dee`;
+  const post = `🗓️ **Thursday, December 17 at 7:30 PM**\n\nLast session ended with the party at the gates of Vallaki…\n\n✨ ❓ **Trivia Time!** ❓ ✨\n\nWhich of these is **NOT** true?\n- **A)** …\n- **B)** …\n- **C)** …\n- **D)** …\n\n${t.tapLine}\n\n**${t.playing}:** June, Marco · **${t.cantMake}:** Dee`;
   previewEl.replaceChildren(
     h("div", {}, h("span", { class: "name" }, "Shadow Broker"), h("span", { class: "app" }, "APP")),
     h("div", {}, md(post)),
@@ -382,7 +382,7 @@ function viewQueue() {
   return [
     h("section", { class: "card" }, h("h2", {}, "Live games"), h("p", { class: "sub" }, "Trivia that's posted and waiting for game night."),
       q.live.length ? h("div", { class: "live-grid" }, q.live.map((g) => h("div", { class: "live-card" },
-        h("strong", {}, state.campaigns.find((c) => c.id === g.campaign)?.name ?? g.campaign), " ", h("span", { class: "badge live" }, g.pinged ? "Pinged" : "Open"),
+        h("strong", {}, state.campaigns.find((c) => c.id === g.campaign)?.name ?? g.campaign), " ", h("span", { class: "badge live" }, g.cancelled ? "Cancelled" : g.pinged ? "Pinged" : "Open"),
         h("div", { class: "muted", style: "font-size:14px;margin:4px 0" }, `Starts ${fmtTime(g.start)} · closes ${fmtTime(g.closesAt)}`),
         h("div", {}, `Playing: ${g.playing.join(", ") || "nobody yet"}`),
         g.out.length ? h("div", {}, `Can't make it: ${g.out.join(", ")}`) : null,

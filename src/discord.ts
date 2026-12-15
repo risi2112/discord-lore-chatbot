@@ -222,7 +222,7 @@ export async function deleteMessage(botToken: string, channelId: string, message
 // Three names for the same command, so players find it however they type.
 export const COMMAND_NAMES = ["ask", "q", "helper"] as const;
 
-export const COMMANDS = COMMAND_NAMES.map((name) => ({
+const ASK_COMMANDS = COMMAND_NAMES.map((name) => ({
   name,
   description: "Ask the party journal a question",
   type: 1,
@@ -238,6 +238,12 @@ export const COMMANDS = COMMAND_NAMES.map((name) => ({
     },
   ],
 }));
+
+// Right-click a trivia post > Apps > Edit game (manage.ts). Hidden from everyone but server
+// admins; the bot also checks that it's Arri.
+const EDIT_COMMAND = { name: "Edit game", type: 3, integration_types: [0], contexts: [0], default_member_permissions: "0" };
+
+export const COMMANDS = [...ASK_COMMANDS, EDIT_COMMAND];
 
 export async function registerCommands(applicationId: string, botToken: string): Promise<Response> {
   return fetch(`${DISCORD_API}/applications/${applicationId}/commands`, {
