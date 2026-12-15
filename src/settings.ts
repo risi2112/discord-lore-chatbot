@@ -9,6 +9,12 @@ export interface CampaignSettings {
   askChannelIds: string[]; // channels where /ask answers from this campaign
   triviaChannelId: string; // where approved trivia posts; "" = not live
   recapChannelId: string; // where TL;DRs post once testing is off; "" = none
+  players: RosterPlayer[]; // who gets the day-before nudge. Set on the dashboard only: this repo is public.
+}
+
+export interface RosterPlayer {
+  id: string; // Discord user ID
+  n: string; // name, for Arri's reference
 }
 
 // Every message the trivia feature sends. {braces} are filled in by the bot.
@@ -22,6 +28,7 @@ export interface TriviaText {
   markHint: string;
   earnedNote: string; // {player}
   ping: string; // {mentions} {minutes}
+  nudge: string; // {mentions} {when} {link}
   threadName: string; // {weekday}
   playing: string;
   cantMake: string;
@@ -36,6 +43,7 @@ export interface Settings {
   persona: string;
   answerModel: "claude" | "workers-ai";
   closeBeforeMinutes: number;
+  nudge: boolean; // a day before, ping players who haven't answered
   campaigns: Record<string, CampaignSettings>;
   text: TriviaText;
   recapTestMode: boolean; // true = every TL;DR goes to recapTestChannelId
@@ -52,6 +60,7 @@ export const DEFAULT_TEXT: TriviaText = {
   markHint: "Tap **Mark as used** once you've rolled it.",
   earnedNote: "{player} earned a d6 🎲",
   ping: "{mentions} game starts in {minutes} minutes! 🎲",
+  nudge: "{mentions} are you in for {when}? Tap **I'm in** or **Can't make it** here: {link}",
   threadName: "{weekday} game night",
   playing: "Playing",
   cantMake: "Can't make it",
@@ -72,6 +81,7 @@ export const TEXT_LIMITS: Record<keyof TriviaText, number> = {
   markHint: 300,
   earnedNote: 300,
   ping: 500,
+  nudge: 500,
   threadName: 90,
   playing: 40,
   cantMake: 40,
@@ -85,11 +95,12 @@ export const TEXT_LIMITS: Record<keyof TriviaText, number> = {
 export function defaultSettings(env: Pick<Env, "ANSWER_MODEL">): Settings {
   const campaigns: Record<string, CampaignSettings> = {};
   for (const c of CAMPAIGNS)
-    campaigns[c.id] = { askChannelIds: [...c.channelIds], triviaChannelId: c.triviaChannelId ?? "", recapChannelId: c.recapChannelId ?? "" };
+    campaigns[c.id] = { askChannelIds: [...c.channelIds], triviaChannelId: c.triviaChannelId ?? "", recapChannelId: c.recapChannelId ?? "", players: [] };
   return {
     persona: PERSONA,
     answerModel: env.ANSWER_MODEL === "claude" ? "claude" : "workers-ai",
     closeBeforeMinutes: 30,
+    nudge: true,
     campaigns,
     text: { ...DEFAULT_TEXT },
     recapTestMode: true,
@@ -110,6 +121,7 @@ function merge(base: Settings, saved: Partial<Settings> | null): Settings {
   if (typeof saved.recapTestChannelId === "string") out.recapTestChannelId = saved.recapTestChannelId;
   if (saved.answerModel === "claude" || saved.answerModel === "workers-ai") out.answerModel = saved.answerModel;
   if (Number.isFinite(saved.closeBeforeMinutes)) out.closeBeforeMinutes = Number(saved.closeBeforeMinutes);
+  if (typeof saved.nudge === "boolean") out.nudge = saved.nudge;
   for (const [k, v] of Object.entries(saved.text ?? {})) {
     if (k in out.text && typeof v === "string" && v.trim()) (out.text as any)[k] = v;
   }
@@ -119,6 +131,7 @@ function merge(base: Settings, saved: Partial<Settings> | null): Settings {
       askChannelIds: Array.isArray(c.askChannelIds) ? c.askChannelIds.map(String) : out.campaigns[id].askChannelIds,
       triviaChannelId: typeof c.triviaChannelId === "string" ? c.triviaChannelId : out.campaigns[id].triviaChannelId,
       recapChannelId: typeof c.recapChannelId === "string" ? c.recapChannelId : out.campaigns[id].recapChannelId,
+      players: Array.isArray(c.players) ? c.players : out.campaigns[id].players,
     };
   }
   return out;
@@ -140,7 +153,7 @@ const snowflake = (s: string) => /^\d{15,22}$/.test(s);
 export async function saveSettings(env: Env, input: any): Promise<{ ok: true; settings: Settings } | { ok: false; errors: string[] }> {
   const errors: string[] = [];
   const current = await getSettings(env);
-  const next: Settings = merge(current, null);
+  const next: Settings = structuredClone(current); // a refused save must not change the cached copy
 
   if (input.persona !== undefined) {
     if (typeof input.persona !== "string" || !input.persona.trim()) errors.push("The persona can't be empty.");
@@ -156,6 +169,7 @@ export async function saveSettings(env: Env, input: any): Promise<{ ok: true; se
     if (!Number.isInteger(n) || n < 0 || n > 24 * 60) errors.push("Close-and-ping time must be a whole number of minutes, 0 to 1440.");
     else next.closeBeforeMinutes = n;
   }
+  if (input.nudge !== undefined) next.nudge = !!input.nudge;
   if (input.recapTestMode !== undefined) next.recapTestMode = !!input.recapTestMode;
   if (input.recapTestChannelId !== undefined) {
     const v = String(input.recapTestChannelId ?? "").trim();
@@ -181,7 +195,17 @@ export async function saveSettings(env: Env, input: any): Promise<{ ok: true; se
       const recap = typeof c?.recapChannelId === "string" ? c.recapChannelId.trim() : next.campaigns[id].recapChannelId;
       if (trivia && !snowflake(trivia)) errors.push(`${name}: the trivia channel isn't a valid Discord channel.`);
       if (recap && !snowflake(recap)) errors.push(`${name}: the TL;DR channel isn't a valid Discord channel.`);
-      next.campaigns[id] = { askChannelIds: [...new Set<string>(ask)], triviaChannelId: trivia, recapChannelId: recap };
+      const players = new Map<string, RosterPlayer>();
+      if (Array.isArray(c?.players)) {
+        for (const p of c.players) {
+          const id = String(p?.id ?? "").trim();
+          const n = String(p?.n ?? "").trim().slice(0, 60);
+          if (!snowflake(id)) errors.push(`${name}: "${n || id}" needs a Discord user ID after the name.`);
+          else players.set(id, { id, n });
+        }
+        if (players.size > 25) errors.push(`${name}: that's too many players (25 max).`);
+      } else for (const p of next.campaigns[id].players) players.set(p.id, p);
+      next.campaigns[id] = { askChannelIds: [...new Set<string>(ask)], triviaChannelId: trivia, recapChannelId: recap, players: [...players.values()] };
     }
     // A channel can answer for only one campaign.
     const seen = new Map<string, string>();

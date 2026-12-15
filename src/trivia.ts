@@ -9,13 +9,16 @@
 //   show but nobody is pinged), and a checkbox is added to their character's wiki page.
 // - The correct letter never appears in Discord.
 // - 30 minutes before the game, answers close and the thread pings everyone who's in.
-//   Apart from that, only Arri's own changes (a new time, a cancellation) ping; see manage.ts.
+// - A day before the game, the thread pings the players on that table's roster who haven't
+//   answered yet, once. The roster and the on/off switch are on the dashboard.
+//   Apart from those two, only Arri's own changes (a new time, a cancellation) ping; see manage.ts.
 
 import { CAMPAIGNS, SEED_D6S, type Campaign } from "./config";
 import { DEFAULT_TEXT, fill, getSettings, liveCampaigns, type Settings, type TriviaText } from "./settings";
 import { EPHEMERAL, ResponseType, clip, json, startThread } from "./discord";
 import type { Env } from "./env";
 import { Budget, pageText, propValue, richText, toRow } from "./notion";
+import { nyHour } from "./when";
 import { loadRecap, noteRecap, postRecap, recapParts, type PostedRecap } from "./recaps";
 
 // Cloudflare's log view drops an Error's message, so log it as text.
@@ -80,6 +83,7 @@ const touchKey = (id: string) => `trivia:touch:${id}`;
 const postedKey = (pageId: string) => `trivia:posted:${pageId}`;
 const d6Key = (campaign: string, user: string) => `trivia:d6:${campaign}:${user}`;
 const charKey = (campaign: string, user: string) => `trivia:char:${campaign}:${user}`;
+const nudgedKey = (id: string) => `trivia:nudged:${id}`;
 const seededKey = (id: string) => `trivia:seeded:${id}`;
 const playerKey = (campaign: string, user: string) => `trivia:player:${campaign}:${user}`;
 export const PENDING = "trivia:pending";
@@ -272,7 +276,7 @@ export function dateLabel(iso: string, opts: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-US", { timeZone: TIME_ZONE, ...opts }).format(new Date(iso)).replace(/,/g, "");
 }
 
-async function firstCodeBlock(env: Env, pageId: string): Promise<string | undefined> {
+export async function firstCodeBlock(env: Env, pageId: string): Promise<string | undefined> {
   const res = await notion(env, `/blocks/${pageId}/children?page_size=100`);
   const block = (res.results || []).find((b: any) => b.type === "code");
   return block ? richText(block.code?.rich_text) : undefined;
@@ -433,6 +437,56 @@ export async function ensureThread(env: Env, g: Game, t: TriviaText): Promise<st
 }
 export const threadName = (g: Pick<Game, "start">, t: TriviaText) => fill(t.threadName, { weekday: dateLabel(g.start, { weekday: "long" }) });
 
+// --- The day-before nudge ---
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const NUDGE_FROM_HOUR = 10; // New York time, so nobody is pinged at night
+const NUDGE_TO_HOUR = 22;
+// Also remembered here, in case storage hasn't caught up by the next minute's run.
+const nudged = new WeakMap<object, Map<string, string>>();
+
+// When a Discord message was sent is part of its ID.
+const sentAt = (messageId: string) => (/^\d{15,22}$/.test(messageId) ? Number(BigInt(messageId) >> 22n) + 1420070400000 : 0);
+
+// A day before the game, pings the roster players who have answered neither way. Once per
+// game, or once more if it moves by a day or more. Returns the number of outside calls made.
+async function nudgeTick(env: Env, g: Game, settings: Settings, now: number): Promise<number> {
+  const roster = settings.campaigns[g.campaign]?.players ?? [];
+  if (!settings.nudge || g.off || !roster.length) return 0;
+  // A post that went up late gets 6 hours before anyone is nudged.
+  if (now < Math.max(Date.parse(g.start) - DAY_MS, sentAt(g.messageId) + 6 * 60 * 60 * 1000)) return 0;
+  const hour = nyHour(now);
+  if (hour < NUDGE_FROM_HOUR || hour >= NUDGE_TO_HOUR) return 0;
+  const seen = nudged.get(env.LORE as object) ?? new Map<string, string>();
+  nudged.set(env.LORE as object, seen);
+  const before = seen.get(g.id) ?? (await env.LORE.get(nudgedKey(g.id)));
+  if (before && Date.parse(g.start) - Date.parse(before) < DAY_MS) return 0;
+  // Someone just tapped: wait until the attendance list has surely caught up.
+  if (now - (await touchedAt(env, g.id)) < 2 * 60_000) return 0;
+
+  const rsvps = await loadRsvps(env, g.id);
+  const waiting = roster.map((p) => p.id).filter((id) => !rsvps[id]);
+  const thread = waiting.length ? await ensureThread(env, g, settings.text) : undefined;
+  if (waiting.length && !thread) return 1;
+  // Marked first, so a problem afterwards can't ping twice.
+  seen.set(g.id, g.start);
+  await env.LORE.put(nudgedKey(g.id), g.start, { expirationTtl: KEEP_SECONDS });
+  if (!waiting.length) return 0;
+  const guild = CAMPAIGNS.find((c) => c.id === g.campaign)?.guildId ?? "@me";
+  await discord(env, `/channels/${thread}/messages`, "POST", {
+    content: clip(
+      fill(settings.text.nudge, {
+        mentions: waiting.map((id) => `<@${id}>`).join(" "),
+        when: whenTag(g.start),
+        link: `https://discord.com/channels/${guild}/${g.channelId}/${g.messageId}`,
+      }),
+      2000,
+    ),
+    allowed_mentions: { users: waiting },
+  });
+  return 2;
+}
+
 // Runs every minute. Posts approved drafts, refreshes attendance lists, and pings
 // players 30 minutes before each game. Returns the number of outside calls made,
 // so the journal sync can stay within the per-run limit.
@@ -486,6 +540,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
         await saveGame(env, g);
         continue;
       }
+      if (now < closeAt(g, minutes)) calls += await nudgeTick(env, g, settings, now);
       // Re-draw the attendance list for a few minutes after clicks, so it catches up
       // with clicks the instant update missed.
       const touched = Number((await env.LORE.get(touchKey(id))) || 0);

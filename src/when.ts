@@ -74,3 +74,7 @@ export function parseWhen(input: string, currentIso: string, now = Date.now()): 
   if (!found || rest) return undefined;
   return new Date(fromNewYork(y, m, d, h, min)).toISOString();
 }
+
+// The hour (0 to 23) and the calendar day in New York. Days count up by one, so they can be subtracted.
+export const nyHour = (at: number) => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "2-digit", hourCycle: "h23" }).format(at));
+export const nyDay = (at: number) => Date.parse(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(at)) / 86_400_000;

@@ -148,7 +148,7 @@ Each table gets its own index, so one table's answers can never pull from anothe
 
 Replaces Apollo's "who's attending" posts. Code: `src/trivia.ts`.
 
-1. Three days before a game, the "D&D trivia drafts" scheduled task writes the trivia into the Notion **Trivia Queue** (under Trivia Drafts) as **Draft**, with the table, game start time and correct answer letter. The Discord message is the page's code block.
+1. Four days before a game, the "D&D trivia drafts" scheduled task writes the trivia into the Notion **Trivia Queue** (under Trivia Drafts) as **Draft**, with the table, game start time and correct answer letter. The Discord message is the page's code block.
 2. Arri reviews it in that Claude chat and says "approved". Claude sets Status to **Approved**.
 3. Within a minute, Lore Master posts it in the table's game channel (`triviaChannelId` in `src/config.ts`) with A–D answer buttons, **I'm in / Can't make it**, and **My d6**, opens a "<Weekday> game night" thread on it, and sets the queue Status to **Posted**. A table without `triviaChannelId` gets **Not live**; a draft missing its answer letter or start time gets **Failed** with a note.
 4. Answers are private and the first tap is final. A right answer gets a private d6 card with **Mark as used** (and Undo), a quiet "earned a d6" line in the thread (no ping), and a "Trivia d6 (date)" checkbox on the player's character page in the campaign wiki. The bot finds that page by the wiki's **Discord** column (the player's Discord username, display name or server nickname; separate several with commas). d6s don't expire; **My d6** shows them anytime.
@@ -164,6 +164,11 @@ Code: `src/manage.ts`. Only the Discord app's owner can use any of this.
 - Changes are stored apart from the game itself (`trivia:edit:<id>`), so the schedule can't overwrite them with an older copy.
 - The queue row follows along: Game start is updated, and Status becomes **Cancelled**.
 - **Calendar check:** each morning the trivia task compares posted games with Arri's calendar and sets the row's **Calendar** to **Off**, or to **Moved** with **Calendar start**. Within 5 minutes the bot DMs her a question with a button, then marks the row **Asked**. It never changes a post by itself.
+
+Reminders and nudges:
+
+- **Draft reminder:** if a game is coming up and its draft is still waiting, the bot DMs Arri the draft with a **Post it** button at noon New York time, three days before the game and again the day before. It also DMs her once if an approved post fails to go up. Drafts whose game is off the calendar are skipped.
+- **Day-before nudge:** 24 hours before a game, the bot pings the players who haven't tapped **I'm in** or **Can't make it**, once, in the game's thread. Rosters, wording and an on/off switch are on the dashboard's Trivia tab. Nobody is pinged between 10 PM and 10 AM, for a cancelled game, or in the first 6 hours after a post goes up. A game that moves by a day or more gets one new nudge. Rosters are kept in storage, never in this repo, because the repo is public.
 
 To make a table live: put its game channel's ID in `triviaChannelId`, and make sure Lore Master can send messages and create threads there. `/admin/trivia?key=…` runs the trivia step right away.
 

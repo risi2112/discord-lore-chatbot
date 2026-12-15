@@ -8,6 +8,8 @@
 // - Only a new time, a cancellation and bringing a game back ping, once, the players who are in.
 // - The morning trivia task compares posted games with Arri's calendar and sets the queue row's
 //   Calendar field to "Off" or "Moved". The bot asks her about it here and never acts by itself.
+// - A draft that's still waiting for her gets a DM with a Post it button 3 days before the game,
+//   and again the day before.
 
 import { CAMPAIGNS } from "./config";
 import { EPHEMERAL, ResponseType, clip, editOriginal, json } from "./discord";
@@ -21,6 +23,7 @@ import {
   editGame,
   editPost,
   ensureThread,
+  firstCodeBlock,
   getGame,
   getOpen,
   loadRsvps,
@@ -28,12 +31,13 @@ import {
   privately,
   rosterText,
   threadName,
+  toQueueRow,
   touchedAt,
   whenTag,
   type Game,
   type GameEdit,
 } from "./trivia";
-import { formatWhen, parseWhen } from "./when";
+import { formatWhen, nyDay, nyHour, parseWhen } from "./when";
 
 export const MANAGE_PREFIX = "gm:";
 export const MANAGE_COMMAND = "Edit game";
@@ -41,6 +45,7 @@ export const MANAGE_COMMAND = "Edit game";
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
 const KEEP_SECONDS = 90 * 24 * 60 * 60;
 const cardKey = (id: string) => `manage:card:${id}`;
+const draftKey = (id: string) => `manage:draft:${id}`;
 const askedKey = (id: string) => `manage:asked:${id}`;
 
 interface Card {
@@ -234,6 +239,10 @@ export async function handleManageCommand(interaction: any, env: Env): Promise<R
 export async function handleManage(interaction: any, env: Env, ctx: ExecutionContext): Promise<Response> {
   if (!(await ownerIds(env)).has(clickerId(interaction))) return privately(NOT_YOURS);
   const [action, id, extra] = String(interaction.data?.custom_id ?? "").slice(MANAGE_PREFIX.length).split(":");
+  if (action === "post") {
+    ctx.waitUntil(approveDraft(env, interaction, id).catch((err) => console.error("approve failed", id, why(err))));
+    return json({ type: ResponseType.DEFERRED_UPDATE });
+  }
   const g = await getGame(env, id);
   if (!g) return privately("This game isn't active anymore.");
   const t = (await getSettings(env)).text;
@@ -334,14 +343,111 @@ export async function manageTick(env: Env, now = Date.now()): Promise<number> {
       console.error("calendar question failed", why(err));
       return 1;
     });
+    calls += await remindAboutDrafts(env, ownerId, now).catch((err) => {
+      console.error("draft reminder failed", why(err));
+      return 1;
+    });
   }
   return calls;
+}
+
+// --- Drafts waiting for approval ---
+
+const REMIND_FROM_HOUR = 12; // New York time
+const REMIND_TO_HOUR = 22;
+const REMIND_AFTER_MS = 2 * 60 * 60 * 1000; // a brand-new draft was just shown to her in the chat
+
+// Sends Arri the draft with a Post it button: once from 3 days before the game, once from the day before,
+// and once if a post she approved couldn't go up.
+async function remindAboutDrafts(env: Env, ownerId: () => Promise<string | undefined>, now: number): Promise<number> {
+  const hour = nyHour(now);
+  if (hour < REMIND_FROM_HOUR || hour >= REMIND_TO_HOUR) return 0;
+  let calls = 1;
+  const res = await notion(env, `/data_sources/${env.TRIVIA_DATA_SOURCE}/query`, "POST", {
+    filter: {
+      and: [
+        { property: "Game start", date: { after: new Date(now).toISOString() } },
+        { property: "Game start", date: { before: new Date(now + 5 * 24 * 3600_000).toISOString() } },
+        { property: "Recap", url: { is_empty: true } },
+      ],
+    },
+    sorts: [{ timestamp: "created_time", direction: "descending" }],
+    page_size: 25,
+  });
+  // One per game: the newest draft, and none if any version was already approved, posted or cancelled.
+  const games = new Map<string, any[]>();
+  for (const page of res.results || []) {
+    const row = toQueueRow(page);
+    const key = `${row.table} ${Date.parse(row.start)}`;
+    games.set(key, [...(games.get(key) ?? []), page]);
+  }
+  for (const pages of games.values()) {
+    const statuses = pages.map((p) => propValue(p.properties?.Status));
+    if (statuses.some((s) => s !== "Draft" && s !== "Failed")) continue;
+    const page = pages[0];
+    const failed = statuses[0] === "Failed";
+    const row = toQueueRow(page);
+    if (!row.start.includes("T") || propValue(page.properties?.Calendar) === "Off") continue;
+    if (!failed && now - Date.parse(page.created_time) < REMIND_AFTER_MS) continue;
+    const days = nyDay(Date.parse(row.start)) - nyDay(now);
+    if (!failed && days > 3) continue;
+    const stage = failed ? "failed" : days > 1 ? "early" : "late";
+    const done = await env.LORE.get(draftKey(row.id));
+    if (done === stage || (done === "late" && !failed)) continue;
+    const owner = await ownerId();
+    if (!owner) continue;
+    calls += 3;
+    const draft = await firstCodeBlock(env, row.id);
+    const name = CAMPAIGNS.find((c) => c.triviaTable === row.table)?.name ?? row.table;
+    await env.LORE.put(draftKey(row.id), stage, { expirationTtl: 14 * 24 * 3600 });
+    await dm(env, owner, {
+      content: clip(
+        `⏰ **${name}** plays ${whenTag(row.start)} and the attendance post ${failed ? `didn't go up: ${propValue(page.properties?.["Bot note"]) || "something went wrong."}` : "isn't up yet."} Here's the draft:\n\n${clip(draft ? cleanMessage(draft) : "(The draft has no message on it. Open it in Notion.)", 1600)}\n\nAnswer: ||${row.answer || "missing"}||`,
+        2000,
+      ),
+      components: [
+        {
+          type: 1,
+          components: [
+            { type: 2, style: 1, label: failed ? "Try again" : "Post it", custom_id: `${MANAGE_PREFIX}post:${row.id}`, emoji: { name: "✅" } },
+            ...(page.url ? [{ type: 2, style: 5, label: "Open in Notion", url: page.url }] : []),
+          ],
+        },
+      ],
+    });
+  }
+  return calls;
+}
+
+// Post it: marks the draft Approved, and the schedule posts it within a minute.
+async function approveDraft(env: Env, interaction: any, id: string) {
+  const say = (line: string, keepButtons = false) =>
+    editOriginal(env.DISCORD_APPLICATION_ID, interaction.token, {
+      content: clip(`${line}\n\n${String(interaction.message?.content ?? "").replace(/^⏰[^\n]*\n+/, "")}`, 2000),
+      components: keepButtons ? interaction.message?.components ?? [] : [],
+    });
+  try {
+    const page = await notion(env, `/pages/${id}`);
+    const status = propValue(page.properties?.Status);
+    if (Date.parse(toQueueRow(page).start) <= Date.now()) return await say("This game has already started, so I didn't post it.");
+    if (status !== "Draft" && status !== "Failed") return await say(`Nothing to do: this one is already marked ${status || "done"}.`);
+    await notion(env, `/pages/${id}`, "PATCH", { properties: { Status: { select: { name: "Approved" } } } });
+    await say("✅ Approved. It goes up within a minute, and I'll send you its card.");
+  } catch (err) {
+    console.error("approve failed", id, why(err));
+    await say("⚠️ I couldn't reach Notion, so nothing was posted. Try again in a minute.", true);
+  }
 }
 
 async function askAboutCalendar(env: Env, t: TriviaText, ownerId: () => Promise<string | undefined>, now: number): Promise<number> {
   let calls = 1;
   const res = await notion(env, `/data_sources/${env.TRIVIA_DATA_SOURCE}/query`, "POST", {
-    filter: { or: ["Off", "Moved"].map((name) => ({ property: "Calendar", select: { equals: name } })) },
+    filter: {
+      and: [
+        { property: "Status", select: { equals: "Posted" } },
+        { or: ["Off", "Moved"].map((name) => ({ property: "Calendar", select: { equals: name } })) },
+      ],
+    },
     page_size: 5,
   });
   for (const page of res.results || []) {
