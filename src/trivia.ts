@@ -15,7 +15,8 @@ import { CAMPAIGNS, SEED_D6S, type Campaign } from "./config";
 import { DEFAULT_TEXT, fill, getSettings, liveCampaigns, type Settings, type TriviaText } from "./settings";
 import { EPHEMERAL, ResponseType, clip, json, startThread } from "./discord";
 import type { Env } from "./env";
-import { propValue, richText } from "./notion";
+import { Budget, pageText, propValue, richText, toRow } from "./notion";
+import { loadRecap, noteRecap, postRecap, recapParts, type PostedRecap } from "./recaps";
 
 // Cloudflare's log view drops an Error's message, so log it as text.
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -327,6 +328,61 @@ async function postDraft(env: Env, page: any, settings: Settings): Promise<numbe
   return calls;
 }
 
+// The same queue carries TL;DRs: a row with a Recap link posts that recap's TL;DR instead of trivia.
+// The recap page is read fresh, so edits made just before approval are what gets posted.
+export const recapPageId = (page: any): string | undefined => {
+  const url: string = page?.properties?.Recap?.url ?? "";
+  return url.split(/[?#]/)[0].replace(/-/g, "").match(/([0-9a-f]{32})\/?$/i)?.[1].toLowerCase();
+};
+const isRecapRow = (page: any) => !!page?.properties?.Recap?.url;
+
+async function postApprovedRecap(env: Env, page: any): Promise<number> {
+  const row = toQueueRow(page);
+  const budget = new Budget(25);
+  let calls = 0;
+  const done = async (status: string, note: string, url?: string) => {
+    calls++;
+    await setQueueStatus(env, row.id, status, note, url);
+    return calls + budget.used;
+  };
+  const already = await env.LORE.get(postedKey(row.id));
+  if (already) return done("Posted", "Posted.", already);
+
+  const campaign = CAMPAIGNS.find((c) => c.triviaTable === row.table);
+  if (!campaign) return done("Failed", `Unknown table "${row.table}".`);
+  const pageId = recapPageId(page);
+  if (!pageId) return done("Failed", "The Recap link isn't a Notion page link. Fix it, then approve again.");
+
+  calls++;
+  const recap = await notion(env, `/pages/${pageId}`).catch(() => undefined);
+  if (!recap || recap.in_trash) return done("Failed", "That recap page can't be opened. It may have been deleted.");
+  // Only this table's own recaps may go to its players.
+  const source = String(recap.parent?.data_source_id ?? "").replace(/-/g, "");
+  if (source !== campaign.journalsDataSource.replace(/-/g, "")) {
+    const synced = await env.LORE.get<{ pages: Record<string, unknown> }>(`state:${campaign.id}`, "json");
+    const known = Object.keys(synced?.pages ?? {}).some((id) => id.replace(/-/g, "") === pageId);
+    if (!known) {
+      // A brand-new page may not have been synced yet: leave it Approved and look again next minute.
+      if (!source && Date.now() - Date.parse(recap.created_time) < 30 * 60_000) return calls;
+      return done("Failed", `That recap page isn't in ${campaign.name}'s journals.`);
+    }
+  }
+  const body = await pageText(env.NOTION_TOKEN, budget, pageId);
+  if (!recapParts(body).tldr) return done("Failed", "The recap page has no TL;DR section.");
+  await noteRecap(env, budget, campaign, toRow(recap), body);
+
+  const link = (p: PostedRecap) => `https://discord.com/channels/${p.guildId ?? "@me"}/${p.channelId}/${p.messageId}`;
+  const earlier = (await loadRecap(env, campaign.id, pageId))?.posts.find((p) => !p.test);
+  if (earlier) return done("Posted", "This TL;DR was already posted, so it wasn't posted again.", link(earlier));
+
+  calls++;
+  const res = await postRecap(env, campaign.id, pageId);
+  if (!res.ok) return done("Failed", res.error);
+  const url = link(res.post);
+  await env.LORE.put(postedKey(row.id), url, { expirationTtl: KEEP_SECONDS });
+  return done("Posted", `${res.post.test ? "Posted in the test channel" : "Posted in Discord"} at ${dateLabel(new Date().toISOString(), { hour: "numeric", minute: "2-digit" })}.`, url);
+}
+
 async function editPost(env: Env, g: Game, rsvps: Record<string, Rsvp>, closed: boolean, t: TriviaText = DEFAULT_TEXT) {
   await discord(env, `/channels/${g.channelId}/messages/${g.messageId}`, "PATCH", {
     content: postContent(g, rsvps, closed, t),
@@ -350,7 +406,7 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
   });
   for (const page of (res.results || []).slice(0, 2)) {
     try {
-      calls += await postDraft(env, page, settings);
+      calls += isRecapRow(page) ? await postApprovedRecap(env, page) : await postDraft(env, page, settings);
     } catch (err) {
       console.error("trivia draft failed", why(err));
     }

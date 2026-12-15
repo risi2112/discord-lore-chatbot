@@ -262,7 +262,8 @@ async function queueOverview(env: Env) {
         sorts: [{ property: "Game start", direction: "descending" }],
         page_size: 25,
       });
-      rows = (res.results || []).map((p: any) => {
+      // Rows with a Recap link are TL;DRs, approved in the recap chat; they aren't trivia.
+      rows = (res.results || []).filter((p: any) => !p.properties?.Recap?.url).map((p: any) => {
         const pr = p.properties || {};
         const txt = (x: any) => (x?.title || x?.rich_text || []).map((t: any) => t.plain_text).join("");
         return {
