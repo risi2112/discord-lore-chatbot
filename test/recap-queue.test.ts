@@ -67,7 +67,7 @@ test("an approved recap row posts the page's current TL;DR once", async () => {
   const w = world();
   await triviaTick(e);
   assert.equal(w.sent.length, 1);
-  assert.equal(w.sent[0].body.embeds[0].title, "TL;DR · Session 40: Into the Web");
+  assert.equal(w.sent[0].body.embeds[0].title, "Into the Web");
   assert.match(w.sent[0].body.embeds[0].description, /They climbed\.\n\nSpiders\./);
   assert.equal(w.status[0].Status.select.name, "Posted");
   assert.match(w.status[0]["Posted message"].url, /\/msg1$/);
@@ -80,7 +80,7 @@ test("an approved recap row posts the page's current TL;DR once", async () => {
 test("a TL;DR already posted from the dashboard isn't posted again", async () => {
   const e = await env();
   const w = world();
-  await e.LORE.put(`recap:awa:${RECAP}`, JSON.stringify({ campaign: "awa", pageId: RECAP, title: "Into the Web", session: 40, tldr: "They climbed.\n\nSpiders.", url: `https://www.notion.so/${RECAP}`, seenAt: 1, posts: [{ channelId: "9", messageId: "old", guildId: "8", at: 1, test: false }] }));
+  await e.LORE.put(`recap:awa:${RECAP}`, JSON.stringify({ campaign: "awa", pageId: RECAP, title: "Into the Web", session: 40, tldr: "They climbed.\n\nSpiders.", url: `https://www.notion.so/${RECAP}`, seenAt: 1, posts: [{ channelId: "9", messageId: "old", guildId: "8", at: 1, test: false }], card: 2 }));
   await triviaTick(e);
   assert.equal(w.sent.length, 0);
   assert.equal(w.status[0]["Posted message"].url, "https://discord.com/channels/8/9/old");

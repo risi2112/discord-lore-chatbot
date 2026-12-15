@@ -101,6 +101,7 @@ export interface StoredRecap {
   videoUrl?: string; // the page's YT Livestream field
   seenAt: number;
   posts: PostedRecap[];
+  card?: number; // the card layout its posts were last drawn with
 }
 
 const recapKey = (campaign: string, pageId: string) => `recap:${campaign}:${pageId.replace(/-/g, "")}`;
@@ -184,6 +185,7 @@ export async function noteRecap(env: Env, budget: Budget, c: Campaign, row: Row,
       videoUrl: webUrl(row.props["YT Livestream"] || row.props["YT Live Stream"]),
       seenAt: prev?.seenAt ?? Date.now(),
       posts: prev?.posts ?? [],
+      card: CARD_VERSION,
     };
     if (JSON.stringify(prev) !== JSON.stringify(next)) {
       await saveRecap(env, next);
@@ -198,10 +200,13 @@ export async function noteRecap(env: Env, budget: Budget, c: Campaign, row: Row,
 
 export const RECAP_COLOR = 0x7f77dd;
 
+// Raise this when the card's look changes: posted cards are redone the next time their page is read.
+const CARD_VERSION = 2;
+
 const webUrl = (u?: string) => (u && /^https?:\/\//i.test(u.trim()) ? u.trim() : undefined);
 
 function cardChanged(a: StoredRecap, b: StoredRecap): boolean {
-  const pick = (r: StoredRecap) => JSON.stringify([r.title, r.session, r.tldr, r.url, r.audioUrl, r.videoUrl]);
+  const pick = (r: StoredRecap) => JSON.stringify([r.title, r.tldr, r.url, r.audioUrl, r.videoUrl, r.card]);
   return pick(a) !== pick(b);
 }
 
@@ -260,9 +265,9 @@ export function recapMessage(r: StoredRecap, askLabel = "Ask about this") {
   const components = [
     { type: 1, components: [{ type: 2, style: 1, label: askLabel, emoji: { name: "💬" }, custom_id: `${FOLLOW_UP_PREFIX}${recapConvId(r)}` }] },
   ];
-  // Arri prefers the card; the title is a plain heading (the Full recap link sits in the links line).
+  // Arri prefers the card; the heading is the recap's title alone: no "TL;DR", no session number.
   const embed: Embed = {
-    title: clip(`TL;DR · ${recapLabel(r)}`, 256),
+    title: clip(r.title, 256),
     description: clip(`${paragraphs(r.tldr)}\n\n${links}`, 4000),
     color: RECAP_COLOR,
   };

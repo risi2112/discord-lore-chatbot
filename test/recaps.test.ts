@@ -122,7 +122,7 @@ test("postRecap posts to the test channel while testing, with Ask and Read butto
   const res = await postRecap(env, "cos2", "43547c77cb6b80cfb885f22bc6833323");
   assert.ok(res.ok);
   assert.equal(sentTo, "1581029869842735157"); // the private test channel, not #cos2-recaps
-  assert.equal(sent.embeds[0].title, "TL;DR · Session 21: Tainted Vats");
+  assert.equal(sent.embeds[0].title, "Tainted Vats");
   assert.equal(sent.embeds[0].url, undefined); // a plain heading, not a link
   assert.equal(sent.components[0].components[0].custom_id, "followup:recap-cos2-43547c77cb6b80cfb885f22bc6833323");
   assert.equal(sent.components.length, 1); // only the Ask button; the links live in the card
@@ -147,4 +147,34 @@ test("recapMessage keeps long TL;DRs inside Discord's limits", () => {
   const msg = recapMessage({ campaign: "cos2", pageId: "a".repeat(32), title: "T".repeat(300), tldr: "x".repeat(5000), url: "https://www.notion.so/x", seenAt: 0, posts: [] });
   assert.ok(msg.embeds[0].title!.length <= 256);
   assert.ok(msg.embeds[0].description!.length <= 4000);
+});
+
+test("a retitled recap, or one posted with an older card layout, updates its posted card", async () => {
+  const kv = new FakeKV();
+  const env: any = { LORE: kv, NOTION_TOKEN: "n", DISCORD_BOT_TOKEN: "b" };
+  const id = "43547c77cb6b80cfb885f22bc6833323";
+  const patched: any[] = [];
+  const m = mockFetch((url, init) => {
+    if (url.includes("discord.com/api/v10/channels/") && init.method === "PATCH") {
+      patched.push(JSON.parse(String(init.body)));
+      return jsonRes({ id: "msg1" });
+    }
+  });
+  restore = m.restore;
+  const page = (title: string) => {
+    const b = blankPage(id, title);
+    return toRow({ ...b, properties: { ...b.properties, Session: { type: "number", number: 21 } } });
+  };
+  await noteRecap(env, new Budget(10), campaign, page("Tainted Vats"), BODY);
+  const stored = JSON.parse((await kv.get(`recap:cos2:${id}`)) as string);
+  delete stored.card; // drawn before card layouts were numbered
+  stored.posts = [{ channelId: "9", messageId: "msg1", at: 1, test: false }];
+  await kv.put(`recap:cos2:${id}`, JSON.stringify(stored));
+
+  await noteRecap(env, new Budget(10), campaign, page("Tainted Vats"), BODY);
+  assert.deepEqual(patched.map((p) => p.embeds[0].title), ["Tainted Vats"]);
+  await noteRecap(env, new Budget(10), campaign, page("Tainted Vats"), BODY); // nothing changed
+  assert.equal(patched.length, 1);
+  await noteRecap(env, new Budget(10), campaign, page("Bad Wine"), BODY);
+  assert.equal(patched[1].embeds[0].title, "Bad Wine");
 });
