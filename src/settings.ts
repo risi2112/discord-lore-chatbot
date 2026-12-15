@@ -24,12 +24,10 @@ export interface TriviaText {
   ping: string; // {mentions} {minutes}
   threadName: string; // {weekday}
   playing: string;
-  maybe: string;
   cantMake: string;
   nobodyYet: string;
   answersClosed: string;
   buttonIn: string;
-  buttonMaybe: string;
   buttonOut: string;
   buttonMyD6: string;
 }
@@ -56,12 +54,10 @@ export const DEFAULT_TEXT: TriviaText = {
   ping: "{mentions} game starts in {minutes} minutes! 🎲",
   threadName: "{weekday} game night",
   playing: "Playing",
-  maybe: "Maybe",
   cantMake: "Can't make it",
   nobodyYet: "nobody yet",
   answersClosed: "Answers are closed.",
   buttonIn: "I'm in",
-  buttonMaybe: "Maybe",
   buttonOut: "Can't make it",
   buttonMyD6: "My d6",
 };
@@ -78,12 +74,10 @@ export const TEXT_LIMITS: Record<keyof TriviaText, number> = {
   ping: 500,
   threadName: 90,
   playing: 40,
-  maybe: 40,
   cantMake: 40,
   nobodyYet: 40,
   answersClosed: 200,
   buttonIn: 70,
-  buttonMaybe: 70,
   buttonOut: 70,
   buttonMyD6: 70,
 };

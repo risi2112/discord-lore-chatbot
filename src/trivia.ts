@@ -30,6 +30,8 @@ export const TRIVIA_PREFIX = "tv:";
 const KEEP_SECONDS = 90 * 24 * 60 * 60;
 const FORGET_AFTER_MS = 12 * 60 * 60 * 1000; // stop watching a game 12 hours after it starts
 const LETTERS = ["A", "B", "C", "D"] as const;
+// Raise this when the buttons change, so posts that are already up get redrawn once.
+const POST_LAYOUT = 2;
 
 // --- Storage ---
 
@@ -45,10 +47,11 @@ export interface Game {
   body: string; // the trivia text, without the attendance line
   pinged?: boolean;
   renderedAt?: number;
+  layout?: number; // the POST_LAYOUT the post was last drawn with
 }
 
 export interface Rsvp {
-  s: "in" | "maybe" | "out";
+  s: "in" | "out";
   n: string; // display name
 }
 
@@ -133,9 +136,7 @@ export function rosterText(rsvps: Record<string, Rsvp>, closed: boolean, t: Triv
       .sort((a, b) => a.localeCompare(b));
   const playing = names("in");
   const parts = [`**${t.playing}:** ${playing.length ? playing.join(", ") : t.nobodyYet}`];
-  const maybe = names("maybe");
   const out = names("out");
-  if (maybe.length) parts.push(`**${t.maybe}:** ${maybe.join(", ")}`);
   if (out.length) parts.push(`**${t.cantMake}:** ${out.join(", ")}`);
   return parts.join(" · ") + (closed ? `\n*${t.answersClosed}*` : "");
 }
@@ -156,8 +157,7 @@ export function postButtons(gameId: string, campaignId: string, t: TriviaText = 
     {
       type: 1,
       components: [
-        button(t.buttonIn, `r:${gameId}:in`, "✅"),
-        button(t.buttonMaybe, `r:${gameId}:maybe`, "🤔"),
+        button(t.buttonIn, `r:${gameId}:in`, "💻"),
         button(t.buttonOut, `r:${gameId}:out`, "❌"),
         button(t.buttonMyD6, `d:${campaignId}`, "🎲", 1),
       ],
@@ -303,6 +303,7 @@ async function postDraft(env: Env, page: any, settings: Settings): Promise<numbe
   }
   game.messageId = posted.id;
   game.renderedAt = Date.now();
+  game.layout = POST_LAYOUT;
 
   calls++;
   try {
@@ -441,16 +442,19 @@ export async function triviaTick(env: Env, now = Date.now()): Promise<number> {
         await editPost(env, g, rsvps, true, t);
         g.pinged = true;
         g.renderedAt = now;
+        g.layout = POST_LAYOUT;
         await saveGame(env, g);
         continue;
       }
       // Re-draw the attendance list for a few minutes after clicks, so it catches up
       // with clicks the instant update missed.
       const touched = Number((await env.LORE.get(touchKey(id))) || 0);
-      if (touched && now - touched < 3 * 60_000 && now - (g.renderedAt ?? 0) > 50_000) {
+      const clicked = touched && now - touched < 3 * 60_000 && now - (g.renderedAt ?? 0) > 50_000;
+      if (clicked || g.layout !== POST_LAYOUT) {
         calls++;
         await editPost(env, g, await loadRsvps(env, id), now >= closeAt(g, minutes), t);
         g.renderedAt = now;
+        g.layout = POST_LAYOUT;
         await saveGame(env, g);
       }
     } catch (err) {
@@ -645,13 +649,13 @@ export async function handleTriviaComponent(interaction: any, env: Env, ctx: Exe
     return json({ type: ResponseType.MESSAGE, data: { flags: EPHEMERAL, ...d6Card(g.campaign, d6s, t.correct, t) } });
   }
 
-  // Attendance button: tv:r:<game>:<in|maybe|out>
+  // Attendance button: tv:r:<game>:<in|out>
   if (kind === "r") {
     const g = await getGame(env, a);
     if (!g) return privately("This game isn't active anymore.");
     await applySeeds(env, g.campaign, who, ctx);
-    const s = (["in", "maybe", "out"].includes(b) ? b : "in") as Rsvp["s"];
-    const rsvp: Rsvp = { s, n: who.name };
+    if (b !== "in" && b !== "out") return privately("That button was removed. Tap **I'm in** or **Can't make it** instead.");
+    const rsvp: Rsvp = { s: b, n: who.name };
     await env.LORE.put(`${rsvpPrefix(g.id)}${who.userId}`, "1", { expirationTtl: KEEP_SECONDS, metadata: rsvp });
     await env.LORE.put(touchKey(g.id), String(Date.now()), { expirationTtl: KEEP_SECONDS });
     const rsvps = await loadRsvps(env, g.id, { userId: who.userId, rsvp });

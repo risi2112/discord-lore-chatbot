@@ -177,8 +177,14 @@ test("attendance updates the post; 30 minutes before, answers close and only pla
   assert.equal(r1.type, 7);
   assert.match(r1.data.content, /\*\*Playing:\*\* June/);
   await click(e, `tv:r:${PAGE}:out`, { id: "u2", global_name: "Marco", username: "marco" });
-  const r3 = await click(e, `tv:r:${PAGE}:maybe`, { id: "u3", global_name: "Dee_", username: "dee" });
-  assert.match(r3.data.content, /\*\*Maybe:\*\* Dee\\_ · \*\*Can't make it:\*\* Marco/);
+  const r3 = await click(e, `tv:r:${PAGE}:out`, { id: "u3", global_name: "Dee_", username: "dee" });
+  assert.match(r3.data.content, /\*\*Can't make it:\*\* Dee\\_, Marco/);
+  assert.deepEqual(
+    r3.data.components[1].components.map((b: any) => `${b.emoji.name} ${b.label}`),
+    ["💻 I'm in", "❌ Can't make it", "🎲 My d6"],
+  );
+  const old = await click(e, `tv:r:${PAGE}:maybe`, { id: "u4", global_name: "Vi", username: "vi" });
+  assert.match(old.data.content, /button was removed/);
 
   const gameTime = Date.parse("2026-12-17T19:30:00-05:00");
   await triviaTick(e, gameTime - 31 * 60_000);
@@ -233,4 +239,21 @@ test("d6s won before the bot are handed out once, reusing the checkboxes already
   // Someone else at the table gets nothing.
   const other = await click(e, "tv:d:toa2", { id: "u9", global_name: "Bear", username: "bearman" });
   assert.match(other.data.content, /don't have any d6s/);
+});
+
+test("a post with an older button layout is redrawn once, without anyone tapping", async () => {
+  const sent = world();
+  const e = env();
+  await triviaTick(e, BEFORE);
+  const key = `trivia:game:${PAGE}`;
+  const g = (await e.LORE.get(key, "json")) as any;
+  delete g.layout;
+  await e.LORE.put(key, JSON.stringify(g));
+  const edits = () => sent.filter((s) => s.method === "PATCH" && s.url.includes("/messages/msg1"));
+  const before = edits().length;
+  await triviaTick(e, BEFORE + 60_000);
+  assert.equal(edits().length, before + 1);
+  assert.equal(edits().pop()!.body.components[1].components.length, 3);
+  await triviaTick(e, BEFORE + 120_000);
+  assert.equal(edits().length, before + 1);
 });

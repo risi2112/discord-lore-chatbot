@@ -299,7 +299,6 @@ async function queueOverview(env: Env) {
       closesAt: new Date(closeAt(g, settings.closeBeforeMinutes)).toISOString(),
       pinged: !!g.pinged,
       playing: names("in"),
-      maybe: names("maybe"),
       out: names("out"),
       answers: answers.length,
       right,

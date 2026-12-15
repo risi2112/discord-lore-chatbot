@@ -201,10 +201,10 @@ function render() {
 const TEXT_FIELDS = {
   "The trivia post": [
     ["tapLine", "Line under the question", "Added to the end of the trivia message."],
-    ["playing", "\"Playing\" label"], ["maybe", "\"Maybe\" label"], ["cantMake", "\"Can't make it\" label"],
+    ["playing", "\"Playing\" label"], ["cantMake", "\"Can't make it\" label"],
     ["nobodyYet", "When nobody's in yet"], ["answersClosed", "Note once answers close"],
   ],
-  "Buttons": [["buttonIn", "I'm in"], ["buttonMaybe", "Maybe"], ["buttonOut", "Can't make it"], ["buttonMyD6", "My d6"]],
+  "Buttons": [["buttonIn", "I'm in"], ["buttonOut", "Can't make it"], ["buttonMyD6", "My d6"]],
   "Private replies (only the player sees these)": [
     ["correct", "Right answer", "Shown above their d6 card."], ["wrong", "Wrong answer", "Never reveals the right answer."],
     ["already", "Tapped a second answer"], ["closed", "Answered after answers closed"],
@@ -228,12 +228,12 @@ let previewEl;
 function refreshPreview() {
   if (!previewEl) return;
   const t = state.settings.text;
-  const post = `Last session ended with the party at the gates of Vallaki…\n\n✨ ❓ **Trivia Time!** ❓ ✨\n\nWhich of these is **NOT** true?\n- **A)** …\n- **B)** …\n- **C)** …\n- **D)** …\n\n${t.tapLine}\n\n**${t.playing}:** June, Marco · **${t.maybe}:** Dee`;
+  const post = `Last session ended with the party at the gates of Vallaki…\n\n✨ ❓ **Trivia Time!** ❓ ✨\n\nWhich of these is **NOT** true?\n- **A)** …\n- **B)** …\n- **C)** …\n- **D)** …\n\n${t.tapLine}\n\n**${t.playing}:** June, Marco · **${t.cantMake}:** Dee`;
   previewEl.replaceChildren(
     h("div", {}, h("span", { class: "name" }, "Shadow Broker"), h("span", { class: "app" }, "APP")),
     h("div", {}, md(post)),
     h("div", { class: "pbtns" }, ["A", "B", "C", "D"].map((l) => h("span", {}, l))),
-    h("div", { class: "pbtns" }, h("span", {}, "✅ " + t.buttonIn), h("span", {}, "🤔 " + t.buttonMaybe), h("span", {}, "❌ " + t.buttonOut), h("span", { class: "blurple" }, "🎲 " + t.buttonMyD6)),
+    h("div", { class: "pbtns" }, h("span", {}, "💻 " + t.buttonIn), h("span", {}, "❌ " + t.buttonOut), h("span", { class: "blurple" }, "🎲 " + t.buttonMyD6)),
     h("div", { class: "reply" }, h("div", { class: "hint" }, "Only you can see this"), md(t.correct + "\n\n**Your d6s**\n🎲 **1d6** from Thu Dec 17\n\n" + t.markHint)),
     h("div", { class: "reply" }, h("div", { class: "hint" }, "Thread · " + fill(t.threadName, { weekday: "Thursday" })), md(fill(t.earnedNote, { player: "@June" }) + "\n" + fill(t.ping, { mentions: "@June @Marco", minutes: state.settings.closeBeforeMinutes }))),
   );
@@ -385,7 +385,6 @@ function viewQueue() {
         h("strong", {}, state.campaigns.find((c) => c.id === g.campaign)?.name ?? g.campaign), " ", h("span", { class: "badge live" }, g.pinged ? "Pinged" : "Open"),
         h("div", { class: "muted", style: "font-size:14px;margin:4px 0" }, `Starts ${fmtTime(g.start)} · closes ${fmtTime(g.closesAt)}`),
         h("div", {}, `Playing: ${g.playing.join(", ") || "nobody yet"}`),
-        g.maybe.length ? h("div", {}, `Maybe: ${g.maybe.join(", ")}`) : null,
         g.out.length ? h("div", {}, `Can't make it: ${g.out.join(", ")}`) : null,
         h("div", { class: "muted", style: "margin-top:4px" }, `${g.answers} answered · ${g.right} right`)))) : h("p", { class: "empty" }, "Nothing live right now.")),
     h("section", { class: "card" }, h("h2", {}, "Trivia queue"),
