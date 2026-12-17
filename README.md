@@ -168,7 +168,7 @@ Code: `src/manage.ts`. Only the Discord app's owner can use any of this.
 Reminders and nudges:
 
 - **Draft reminder:** if a game is coming up and its draft is still waiting, the bot DMs Arri the draft with a **Post it** button at noon New York time, three days before the game and again the day before. It also DMs her once if an approved post fails to go up. Drafts whose game is off the calendar are skipped.
-- **Day-before nudge:** 24 hours before a game, the bot pings the players who haven't tapped **I'm in** or **Can't make it**, once, in the game's thread. Rosters, wording and an on/off switch are on the dashboard's Trivia tab. Nobody is pinged between 10 PM and 10 AM, for a cancelled game, or in the first 6 hours after a post goes up. A game that moves by a day or more gets one new nudge. Rosters are kept in storage, never in this repo, because the repo is public.
+- **Day-before nudge:** at 11 AM New York time the day before a game, the bot pings the players who haven't tapped **I'm in** or **Can't make it**, once, in the game's thread. Rosters, wording and an on/off switch are on the dashboard's Trivia tab. Nobody is pinged between 10 PM and 10 AM, for a cancelled game, or in the first 6 hours after a post goes up. A game that moves by a day or more gets one new nudge. Rosters are kept in storage, never in this repo, because the repo is public.
 
 To make a table live: put its game channel's ID in `triviaChannelId`, and make sure Lore Master can send messages and create threads there. `/admin/trivia?key=…` runs the trivia step right away.
 

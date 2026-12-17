@@ -262,7 +262,7 @@ function viewTrivia() {
     h("section", { class: "card" }, h("h2", {}, "Day-before nudge"),
       h("label", { class: "field", style: "display:flex;gap:10px;align-items:flex-start" },
         h("input", { type: "checkbox", checked: s.nudge, onchange: (e) => setS((x) => (x.nudge = e.target.checked)) }),
-        h("div", {}, h("strong", {}, "Ping players who haven't answered"), h("div", { class: "muted", style: "font-size:14px" }, "Once, in the game's thread, 24 hours before it starts. Never for a cancelled game, and never between 10 PM and 10 AM."))),
+        h("div", {}, h("strong", {}, "Ping players who haven't answered"), h("div", { class: "muted", style: "font-size:14px" }, "Once, in the game's thread, at 11 AM New York time the day before. Never for a cancelled game, and never between 10 PM and 10 AM."))),
       h("p", { class: "sub" }, "Who's on each table. One player per line: their name, then their Discord user ID (right-click them in Discord, Copy User ID). An empty list means no nudges for that table."),
       h("div", { class: "grid2" }, state.campaigns.map((c) => h("label", { class: "field" }, h("span", {}, c.name),
         h("textarea", { rows: 7, value: (s.campaigns[c.id]?.players || []).map((p) => `${p.n} ${p.id}`.trim()).join("\n"), oninput: (e) => setS((x) => (x.campaigns[c.id].players = parseRoster(e.target.value))) }))))),

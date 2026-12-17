@@ -18,7 +18,7 @@ import { DEFAULT_TEXT, fill, getSettings, liveCampaigns, type Settings, type Tri
 import { EPHEMERAL, ResponseType, clip, json, startThread } from "./discord";
 import type { Env } from "./env";
 import { Budget, pageText, propValue, richText, toRow } from "./notion";
-import { nyHour } from "./when";
+import { dayBeforeAt, nyHour } from "./when";
 import { loadRecap, noteRecap, postRecap, recapParts, type PostedRecap } from "./recaps";
 
 // Cloudflare's log view drops an Error's message, so log it as text.
@@ -440,6 +440,7 @@ export const threadName = (g: Pick<Game, "start">, t: TriviaText) => fill(t.thre
 // --- The day-before nudge ---
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const NUDGE_AT_HOUR = 11; // New York time, the day before the game
 const NUDGE_FROM_HOUR = 10; // New York time, so nobody is pinged at night
 const NUDGE_TO_HOUR = 22;
 // Also remembered here, in case storage hasn't caught up by the next minute's run.
@@ -448,13 +449,13 @@ const nudged = new WeakMap<object, Map<string, string>>();
 // When a Discord message was sent is part of its ID.
 const sentAt = (messageId: string) => (/^\d{15,22}$/.test(messageId) ? Number(BigInt(messageId) >> 22n) + 1420070400000 : 0);
 
-// A day before the game, pings the roster players who have answered neither way. Once per
+// At 11 AM the day before the game, pings the roster players who have answered neither way. Once per
 // game, or once more if it moves by a day or more. Returns the number of outside calls made.
 async function nudgeTick(env: Env, g: Game, settings: Settings, now: number): Promise<number> {
   const roster = settings.campaigns[g.campaign]?.players ?? [];
   if (!settings.nudge || g.off || !roster.length) return 0;
   // A post that went up late gets 6 hours before anyone is nudged.
-  if (now < Math.max(Date.parse(g.start) - DAY_MS, sentAt(g.messageId) + 6 * 60 * 60 * 1000)) return 0;
+  if (now < Math.max(dayBeforeAt(g.start, NUDGE_AT_HOUR), sentAt(g.messageId) + 6 * 60 * 60 * 1000)) return 0;
   const hour = nyHour(now);
   if (hour < NUDGE_FROM_HOUR || hour >= NUDGE_TO_HOUR) return 0;
   const seen = nudged.get(env.LORE as object) ?? new Map<string, string>();

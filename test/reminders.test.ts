@@ -4,7 +4,7 @@ import worker from "../src/index";
 import { manageTick } from "../src/manage";
 import { getSettings, saveSettings } from "../src/settings";
 import { triviaTick } from "../src/trivia";
-import { nyDay, nyHour } from "../src/when";
+import { dayBeforeAt, nyDay, nyHour } from "../src/when";
 import { FakeKV, jsonRes, mockFetch, rt } from "./helpers";
 import { signed } from "./sign";
 
@@ -16,6 +16,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 // A summer game, far enough ahead that "already started" checks using the real clock pass.
 const START = Date.parse("2031-07-11T19:30:00-04:00");
+const NUDGE = Date.parse("2031-07-10T11:00:00-04:00");
 const ids = ["111111111111111111", "222222222222222222", "333333333333333333"];
 const snowflakeAt = (ms: number) => String(BigInt(ms - 1420070400000) << 22n);
 
@@ -58,14 +59,25 @@ test("New York hours and days", () => {
   assert.equal(nyDay(Date.parse("2026-11-02T12:00:00-05:00")) - nyDay(Date.parse("2026-10-31T23:00:00-04:00")), 2); // over the clock change
 });
 
-test("a day before: one ping, only to players who haven't answered", async () => {
+test("11 AM the day before, whatever time the game starts and over clock and month changes", () => {
+  const at = (start: string) => new Date(dayBeforeAt(start, 11)).toISOString();
+  assert.equal(at("2026-12-19T00:30:00Z"), "2026-12-17T16:00:00.000Z"); // Fri 7:30 PM
+  assert.equal(at("2027-01-18T18:00:00Z"), "2027-01-17T16:00:00.000Z"); // Mon 1 PM
+  assert.equal(at("2027-01-02T00:30:00Z"), "2026-12-31T16:00:00.000Z"); // Jan 1
+  assert.equal(at("2027-03-14T23:30:00Z"), "2027-03-13T16:00:00.000Z"); // clocks go forward on game day
+  assert.equal(at("2027-11-08T00:30:00Z"), "2027-11-06T15:00:00.000Z"); // clocks go back on game day
+});
+
+test("11 AM the day before: one ping, only to players who haven't answered", async () => {
   const { e, rsvp, thread, msg } = await setup();
   rsvp(ids[0], "in");
   rsvp(ids[1], "out");
-  await triviaTick(e, START - DAY - 60_000);
+  await triviaTick(e, NUDGE - 60_000);
   assert.equal(thread().length, 0);
+  await triviaTick(e, NUDGE);
+  assert.equal(thread().length, 1);
+  await triviaTick(e, NUDGE + 60_000);
   await triviaTick(e, START - DAY);
-  await triviaTick(e, START - DAY + 60_000);
   await triviaTick(e, START - 5 * HOUR);
   assert.equal(thread().length, 1);
   assert.deepEqual(thread()[0].allowed_mentions, { users: [ids[2]] });
